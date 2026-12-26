@@ -23,7 +23,7 @@ App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout ad
 
 ## 🚀 Panoramica e flusso operativo
 
-Action Gem lavora direttamente sulle API REST e Git Data API di GitHub: non scarica l'intero storico o working tree in locale, riducendo tempi, spazio su disco e token consumati.
+`Action Gem` lavora direttamente sulle API REST e Git Data API di GitHub: non scarica l'intero storico o working tree in locale, riducendo tempi, spazio su disco e token consumati.
 
 1. Impostazioni (SettingsPage): inserisci owner/repo GitHub, branch predefinito, percorso del descrittore (es. repo_map.json), PAT GitHub e API key AI.
 2. Esplorazione (RepoExplorerView): carica branch, ultimi commit, albero ricorsivo, workflow .yml e repo_map.json.
@@ -54,6 +54,7 @@ Action Gem lavora direttamente sulle API REST e Git Data API di GitHub: non scar
 
 Il progetto adotta un'organizzazione feature-first con separazione pragmatica tra modelli, data layer e UI:
 
+```text
 .github/
 └── workflows/
     └── release-and-sync.yml
@@ -97,6 +98,7 @@ repo_map.json
 repo_map_model.json
 README.md
 pubspec.yaml
+```
 
 - Desktop / schermi larghi (>= 900dp): NavigationRail laterale e viste affiancate (es. albero/commit + anteprima file, lista modifiche + preview).
 - Android / schermi compatti: NavigationBar in basso, tab/sheet ottimizzati per il tocco e tastiera.
@@ -116,20 +118,8 @@ Come crearlo:
 2. Duplicalo o rinominalo in repo_map.json (oppure un altro percorso coerente con il campo "File descrittore repo" nelle Impostazioni).
 3. Elenca in files i percorsi relativi dalla root del repo con role, features ed exports (o una breve stringa descrittiva).
 
-Esempio di struttura:
+Esempio di struttura: [repo_map_model.json](./repo_map_model.json).
 
-{
-  "project": "action_gem",
-  "summary": "Client GitHub + AI orchestrator",
-  "files": {
-    "lib/app.dart": {
-      "role": "Shell adattiva e navigazione tra sezioni",
-      "features": ["adaptive_layout", "tabs"],
-      "exports": ["ActionGemApp"]
-    },
-    "lib/features/github_repo/data/github_api_client.dart": "API GitHub, workflow_dispatch e push atomico"
-  }
-}
 
 Come inserirlo nel repo target e usarlo:
 1. Committa repo_map.json nella root (o nella cartella scelta) del branch su cui lavori.
@@ -156,7 +146,9 @@ Per evitare di aggiornare a mano la mappa del progetto a ogni modifica, Action G
 
 Comando locale:
 
+```bash
 python3 scripts/generate_repo_map.py --project action_gem
+```
 
 2. Sincronizzazione in CI con GitHub Actions (.github/workflows/release-and-sync.yml):
    - Il job sync-repo-map gira dopo i build paralleli Windows e Android, rigenera repo_map.json e lo committa con [skip ci] + rebase/autostash solo se ci sono modifiche.
@@ -210,21 +202,30 @@ AiRouterService costruisce una catena ordinata a partire da provider e modello p
 
 ## 🛠️ Test, build, release e pacchettizzazione
 
-Analisi e test unitari:
+1. Analisi e test unitari:
 
+```bash
 flutter pub get
 flutter analyze
 flutter test
+```
 
-Android (APK / App Bundle):
+2. Android (APK / App Bundle):
 
+```bash
 flutter build apk --release
-# oppure
+```
+oppure
+
+```bash
 flutter build appbundle --release
+```
 
-Windows .exe portatile (ZIP):
+3. Windows .exe portatile (ZIP):
 
+```bash
 flutter build windows --release
+```
 
 Comprimi in .zip la cartella build\windows\x64\runner\Release (contiene action_gem.exe e le DLL di runtime) per distribuirla senza installer.
 

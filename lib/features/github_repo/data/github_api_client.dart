@@ -11,11 +11,13 @@ class CommitPushResult {
   final String commitSha;
   final String htmlUrl;
   final int filesCount;
+  final String branch;
 
   const CommitPushResult({
     required this.commitSha,
     required this.htmlUrl,
     required this.filesCount,
+    required this.branch,
   });
 }
 
@@ -80,7 +82,9 @@ class GithubApiClient {
       final list = res.data ?? const <dynamic>[];
       return list
           .whereType()
-          .map<BranchInfo>(BranchInfo.fromJson)
+          .map<BranchInfo>(
+            (item) => BranchInfo.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList();
     } catch (e, st) {
       throw ErrorMapper.map(e, st);
@@ -107,7 +111,9 @@ class GithubApiClient {
       final list = res.data ?? const <dynamic>[];
       return list
           .whereType()
-          .map<CommitInfo>(CommitInfo.fromJson)
+          .map<CommitInfo>(
+            (item) => CommitInfo.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList();
     } catch (e, st) {
       throw ErrorMapper.map(e, st);
@@ -122,22 +128,38 @@ class GithubApiClient {
   }) async {
     _validateRepo(owner, repo);
     try {
-      final res = _dio.get(
+      final res = await _dio.get(
         '/repos/$owner/$repo/git/trees/$branch',
         queryParameters: const <String, dynamic>{'recursive': '1'},
         options: _authOptions(token),
       );
       final data = res.data ?? const <String, dynamic>{};
-      final rawTree =
-          (data['tree'] as List<dynamic>? ?? const <dynamic>[]);
+      final rawTree = data['tree'] as List<dynamic>? ?? const <dynamic>[];
       return rawTree
           .whereType()
-          .map<TreeEntry>(TreeEntry.fromJson)
+          .map<TreeEntry>(
+            (item) => TreeEntry.fromJson(Map<String, dynamic>.from(item)),
+          )
           .where((TreeEntry e) => e.type == RepoEntryType.blob)
           .toList();
     } catch (e, st) {
       throw ErrorMapper.map(e, st);
     }
+  }
+
+  /// Alias compatibile con [RepoExplorerController.refreshRepo].
+  Future<List<TreeEntry>> getRecursiveTree({
+    required String token,
+    required String owner,
+    required String repo,
+    required String treeShaOrBranch,
+  }) {
+    return fetchTreeRecursive(
+      owner: owner,
+      repo: repo,
+      token: token,
+      branch: treeShaOrBranch,
+    );
   }
 
   Future<String> getFileContent({
@@ -149,7 +171,7 @@ class GithubApiClient {
   }) async {
     _validateRepo(owner, repo);
     try {
-      final res = _dio.get>(
+      final res = await _dio.get(
         '/repos/$owner/$repo/contents/$path',
         queryParameters: <String, dynamic>{'ref': ref},
         options: _authOptions(token),
@@ -176,16 +198,17 @@ class GithubApiClient {
   }) async {
     _validateRepo(owner, repo);
     try {
-      final res = _dio.get(
+      final res = await _dio.get(
         '/repos/$owner/$repo/actions/workflows',
         options: _authOptions(token),
       );
       final data = res.data ?? const <String, dynamic>{};
       final rawWorkflows =
-          (data['workflows'] as List<dynamic>? ?? const <dynamic>[]);
+          data['workflows'] as List<dynamic>? ?? const <dynamic>[];
 
       final results = <WorkflowFile>[];
-      for (final item in rawWorkflows.whereType()) {
+      for (final rawItem in rawWorkflows.whereType()) {
+        final item = Map<String, dynamic>.from(rawItem);
         final path = item['path'] as String? ?? '';
         final name = item['name'] as String? ?? path;
         final id = (item['id'] as num?)?.toInt() ?? 0;
@@ -207,6 +230,9 @@ class GithubApiClient {
                 id: id,
                 name: name,
                 path: path,
+                state: state,
+                rawYaml: yamlText,
+                supportsDispatch: true,
                 inputs: parsed,
               ),
             );
@@ -310,7 +336,7 @@ class GithubApiClient {
     try {
       final auth = _authOptions(token);
 
-      final refRes = _dio.get(
+      final refRes = await _dio.get(
         '/repos/$owner/$repo/git/ref/heads/$branch',
         options: auth,
       );
@@ -319,7 +345,7 @@ class GithubApiClient {
           const <String, dynamic>{};
       final latestCommitSha = obj['sha'] as String? ?? '';
 
-      final commitRes = _dio.get(
+      final commitRes = await _dio.get(
         '/repos/$owner/$repo/git/commits/$latestCommitSha',
         options: auth,
       );
@@ -330,7 +356,7 @@ class GithubApiClient {
 
       final treeEntries = [];
       for (final entry in files.entries) {
-        final blobRes = _dio.post(
+        final blobRes = await _dio.post(
           '/repos/$owner/$repo/git/blobs',
           data: <String, dynamic>{
             'content': entry.value,
@@ -349,7 +375,7 @@ class GithubApiClient {
         });
       }
 
-      final newTreeRes = _dio.post(
+      final newTreeRes = await _dio.post(
         '/repos/$owner/$repo/git/trees',
         data: <String, dynamic>{
           'base_tree': baseTreeSha,
@@ -361,7 +387,7 @@ class GithubApiClient {
           (newTreeRes.data ?? const <String, dynamic>{})['sha'] as String? ??
               '';
 
-      final newCommitRes = _dio.post(
+      final newCommitRes = await _dio.post(
         '/repos/$owner/$repo/git/commits',
         data: <String, dynamic>{
           'message': message,
@@ -374,7 +400,7 @@ class GithubApiClient {
       final newCommitSha = newCommitData['sha'] as String? ?? '';
       final htmlUrl = newCommitData['html_url'] as String? ?? '';
 
-      _dio.patch(
+      await _dio.patch(
         '/repos/$owner/$repo/git/refs/heads/$branch',
         data: <String, dynamic>{
           'sha': newCommitSha,
@@ -387,9 +413,29 @@ class GithubApiClient {
         commitSha: newCommitSha,
         htmlUrl: htmlUrl,
         filesCount: files.length,
+        branch: branch,
       );
     } catch (e, st) {
       throw ErrorMapper.map(e, st);
     }
+  }
+
+  /// Alias compatibile con [CommitReviewController.pushSelected].
+  Future<CommitPushResult> pushAtomicChanges({
+    required String token,
+    required String owner,
+    required String repo,
+    required String branch,
+    required String message,
+    required Map<String, String> fileContentsByPath,
+  }) {
+    return atomicCommitFiles(
+      owner: owner,
+      repo: repo,
+      token: token,
+      branch: branch,
+      message: message,
+      files: fileContentsByPath,
+    );
   }
 }

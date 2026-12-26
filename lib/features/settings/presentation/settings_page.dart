@@ -252,6 +252,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(settingsControllerProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     if (!state.isLoading && !_hydratedFromState) {
       _hydrateControllers(state);
@@ -290,6 +291,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   const SizedBox(height: 16),
                 ],
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Aspetto e tema', style: theme.textTheme.titleMedium),
+                        const SizedBox(height: 12),
+                        SegmentedButton<ThemeMode>(
+                          segments: const [
+                            ButtonSegment(
+                              value: ThemeMode.system,
+                              label: Text('Sistema'),
+                              icon: Icon(Icons.brightness_auto),
+                            ),
+                            ButtonSegment(
+                              value: ThemeMode.light,
+                              label: Text('Chiaro'),
+                              icon: Icon(Icons.light_mode_outlined),
+                            ),
+                            ButtonSegment(
+                              value: ThemeMode.dark,
+                              label: Text('Scuro'),
+                              icon: Icon(Icons.dark_mode_outlined),
+                            ),
+                          ],
+                          selected: <ThemeMode>{themeMode},
+                          onSelectionChanged: (selection) {
+                            ref.read(themeModeProvider.notifier).state =
+                                selection.first;
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
@@ -447,7 +485,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           children: [
                             Expanded(
                               child: DropdownButtonFormField<AiProviderKind>(
-                                value: _provider,
+                                key: ValueKey<AiProviderKind>(_provider),
+                                initialValue: _provider,
                                 decoration: const InputDecoration(
                                   labelText: 'Provider principale',
                                   border: OutlineInputBorder(),

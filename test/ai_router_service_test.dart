@@ -77,7 +77,7 @@ void main() {
 
     final logs = router.lastAttemptLogs;
     expect(plan.targetFiles, ['lib/app.dart']);
-    expect(logs.length, 2);
+    expect(logs.length, 3);
     expect(logs.first.succeeded, isFalse);
     expect(logs.last.succeeded, isTrue);
     expect(logs.last.model, contains('openai'));

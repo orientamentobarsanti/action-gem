@@ -286,6 +286,11 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
     final theme = Theme.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 1000;
 
+    final dropdownValue =
+        state.branches.any((b) => b.name == state.selectedBranch)
+            ? state.selectedBranch
+            : null;
+
     final filteredFiles = state.tree.where((entry) {
       if (!entry.isFile) return false;
       if (state.searchQuery.trim().isEmpty) return true;
@@ -304,10 +309,8 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
               SizedBox(
                 width: 220,
                 child: DropdownButtonFormField<String>(
-                  value:
-                      state.branches.any((b) => b.name == state.selectedBranch)
-                          ? state.selectedBranch
-                          : null,
+                  key: ValueKey<String?>(dropdownValue),
+                  initialValue: dropdownValue,
                   hint: Text(state.selectedBranch),
                   decoration: const InputDecoration(
                     labelText: 'Branch',

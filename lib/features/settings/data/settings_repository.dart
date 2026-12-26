@@ -18,14 +18,16 @@ class SettingsRepository {
 
   Future<AppSettings> loadSettings({bool forceReload = false}) async {
     try {
-      if (forceReload) {
-        await _secretsStore.wipeAllMemoryAndStorage();
+      if (!forceReload && _memorySettings != const AppSettings()) {
+        return _memorySettings;
       }
+
       final raw = await _secretsStore.readRaw(_settingsStorageKey);
       if (raw == null || raw.trim().isEmpty) {
         _memorySettings = const AppSettings();
         return _memorySettings;
       }
+
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         throw const AppException(
@@ -36,6 +38,7 @@ class SettingsRepository {
               'Usa il Reset totale per ripristinare i valori predefiniti.',
         );
       }
+
       _memorySettings = AppSettings.fromJson(decoded);
       return _memorySettings;
     } catch (e, st) {
@@ -56,9 +59,8 @@ class SettingsRepository {
 
   Future<SecretsBundle> loadSecrets({bool forceReload = false}) async {
     try {
-      if (forceReload) {
-        await _secretsStore.wipeAllMemoryAndStorage();
-      }
+      // Nota: forceReload non deve mai cancellare lo storage prima della lettura.
+      final _ = forceReload;
       final githubPat = await _secretsStore.read(SecretKey.githubPat) ?? '';
       final gemini = await _secretsStore.read(SecretKey.geminiApiKey) ?? '';
       final openai = await _secretsStore.read(SecretKey.openaiApiKey) ?? '';

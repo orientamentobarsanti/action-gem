@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/layout/adaptive_scaffold.dart';
 import 'core/storage/secure_secrets_store.dart';
+import 'core/theme/app_theme.dart';
 import 'features/commit_review/presentation/commit_review_drawer.dart';
 import 'features/fix_chat/presentation/fix_chat_panel.dart';
 import 'features/github_repo/presentation/repo_explorer_view.dart';
@@ -14,12 +15,15 @@ final secureSecretsStoreProvider = Provider<SecureSecretsStore>((ref) {
 
 final selectedTabProvider = StateProvider<int>((ref) => 0);
 
+final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
+
 class ActionGemApp extends ConsumerWidget {
   const ActionGemApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedIndex = ref.watch(selectedTabProvider);
+    final themeMode = ref.watch(themeModeProvider);
     final pendingChangesCount = ref.watch(
       commitReviewControllerProvider.select((s) => s.selectedCount),
     );
@@ -59,17 +63,9 @@ class ActionGemApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Action Gem',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.indigo,
-        brightness: Brightness.light,
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.indigo,
-        brightness: Brightness.dark,
-      ),
-      themeMode: ThemeMode.system,
+      theme: ActionGemTheme.light(),
+      darkTheme: ActionGemTheme.dark(),
+      themeMode: themeMode,
       home: AdaptiveScaffold(
         title: 'Action Gem',
         items: navItems,

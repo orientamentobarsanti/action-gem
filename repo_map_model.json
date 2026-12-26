@@ -1,11 +1,22 @@
 {
   "project": "action_gem",
+  "version": "1.0.0",
   "summary": "Client GitHub + AI orchestrator",
+  "descriptor_conventions": {
+    "role": "Descrizione sintetica della responsabilità del file",
+    "features": "Tag funzionali usati per la discovery mirata dei file",
+    "exports": "Classi, enum, provider o funzioni principali esposte"
+  },
   "files": {
     "lib/app.dart": {
       "role": "Shell adattiva e navigazione",
       "features": ["adaptive_layout", "tabs"],
       "exports": ["ActionGemApp"]
+    },
+    "pubspec.yaml": {
+      "role": "Manifest Flutter del package action_gem e dipendenze (flutter_riverpod, dio, flutter_secure_storage, yaml)",
+      "features": ["bootstrap", "dependencies", "multiplatform"],
+      "exports": ["action_gem"]
     }
   }
 }

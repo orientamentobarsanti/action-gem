@@ -17,7 +17,7 @@ class DescriptorParser {
       throw const AppException(
         category: AppErrorCategory.parsing,
         code: 'EMPTY_DESCRIPTOR',
-        message: 'Il file descrittore del repository e vuoto.',
+        userMessage: 'Il file descrittore del repository e vuoto.',
         suggestion:
             'Aggiungi una mappa JSON o YAML dei file e delle funzionalita.',
       );
@@ -42,7 +42,7 @@ class DescriptorParser {
       throw AppException(
         category: AppErrorCategory.parsing,
         code: 'DESCRIPTOR_PARSE_ERROR',
-        message: 'Impossibile parsare il descrittore "$path".',
+        userMessage: 'Impossibile parsare il descrittore "$path".',
         suggestion: 'Verifica la sintassi JSON/YAML del file descrittore.',
         cause: e,
       );
@@ -52,7 +52,7 @@ class DescriptorParser {
       throw const AppException(
         category: AppErrorCategory.parsing,
         code: 'DESCRIPTOR_INVALID_ROOT',
-        message: 'Il file descrittore deve avere un oggetto radice.',
+        userMessage: 'Il file descrittore deve avere un oggetto radice.',
         suggestion:
             'Usa la chiave "files" con mapping percorso -> ruolo/funzionalita.',
       );

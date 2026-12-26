@@ -21,6 +21,10 @@ class SecretsBundle {
     this.openAiApiKey = '',
     this.anthropicApiKey = '',
   });
+  bool get hasAnyAiKey =>
+      geminiApiKey.trim().isNotEmpty ||
+      openAiApiKey.trim().isNotEmpty ||
+      anthropicApiKey.trim().isNotEmpty;
 }
 
 class AppSettings {
@@ -31,7 +35,6 @@ class AppSettings {
   final AiProviderKind preferredProvider;
   final String preferredModel;
   final bool autoFallbackOnQuota;
-  final bool hasValidRepoTarget;
 
   const AppSettings({
     this.owner = '',
@@ -41,8 +44,13 @@ class AppSettings {
     this.preferredProvider = AiProviderKind.gemini,
     this.preferredModel = 'gemini-2.5-flash',
     this.autoFallbackOnQuota = true,
-    this.hasValidRepoTarget=false
   });
+
+  bool get hasValidRepoTarget {
+    final o = owner.trim();
+    final r = repo.trim();
+    return o.isNotEmpty && r.isNotEmpty && !o.contains('/') && !r.contains('/');
+  }
 
   factory AppSettings.defaults() => const AppSettings();
 

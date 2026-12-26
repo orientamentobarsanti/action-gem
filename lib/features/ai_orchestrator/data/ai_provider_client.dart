@@ -102,7 +102,7 @@ class GeminiProviderClient implements AiProviderClient {
       final parts = (content['parts'] as List<dynamic>? ?? const <dynamic>[]);
       final text = parts
           .whereType()
-          .map<String>((Map<String, dynamic> p) => p['text'] as String? ?? '')
+         .map<String>((p) => p['text'] as String? ?? '')
           .join('\n')
           .trim();
 
@@ -287,8 +287,8 @@ class AnthropicProviderClient implements AiProviderClient {
           (data['content'] as List<dynamic>? ?? const <dynamic>[]);
       final text = content
           .whereType()
-          .where((Map<String, dynamic> b) => b['type'] == 'text')
-          .map<String>((Map<String, dynamic> b) => b['text'] as String? ?? '')
+          .where((b) => b['type'] == 'text')
+          .map<String>((b) => b['text'] as String? ?? '')
           .join('\n')
           .trim();
 

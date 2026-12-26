@@ -182,7 +182,6 @@ class CommitReviewController extends StateNotifier<CommitReviewState> {
         lastPushResult: result,
       );
 
-      // Sincronizza l'explorer sul branch appena aggiornato.
       await _ref
           .read(repoExplorerControllerProvider.notifier)
           .refreshRepo(branchOverride: result.branch);
@@ -200,7 +199,6 @@ final commitReviewControllerProvider =
     StateNotifierProvider<CommitReviewController, CommitReviewState>((ref) {
   final controller = CommitReviewController(ref);
 
-  // Sincronizza automaticamente l'ultima generazione AI se già presente.
   final initialFix = ref.read(fixChatControllerProvider).latestResult;
   if (initialFix != null) {
     controller.loadFromAiResult(initialFix);
@@ -258,6 +256,7 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
     if (currentBranch.isNotEmpty && !branchNames.contains(currentBranch)) {
       branchNames.insert(0, currentBranch);
     }
+    final dropdownValue = currentBranch.isEmpty ? null : currentBranch;
 
     final active = state.activeChange;
     final isWide = MediaQuery.sizeOf(context).width >= 960 && !widget.isDrawer;
@@ -275,7 +274,8 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
               SizedBox(
                 width: 210,
                 child: DropdownButtonFormField<String>(
-                  value: currentBranch.isEmpty ? null : currentBranch,
+                  key: ValueKey<String?>(dropdownValue),
+                  initialValue: dropdownValue,
                   decoration: const InputDecoration(
                     labelText: 'Branch di push',
                     isDense: true,
