@@ -1,0 +1,260 @@
+name: Build, Sync Map & Release (last)
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Nome progetto per repo_map.json"
+        required: false
+        default: "action_gem"
+        type: string
+      release_tag:
+        description: "Tag release da aggiornare (default: last)"
+        required: false
+        default: "last"
+        type: string
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "repo_map.json"
+      - "README.md"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-and-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Read version & metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      release_tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract version from pubspec.yaml
+        id: ver
+        shell: bash
+        run: |
+          RAW_VER=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//; s/[[:space:]]*$//')
+          if [ -z "$RAW_VER" ]; then
+            echo "::error::Impossibile leggere version da pubspec.yaml"
+            exit 1
+          fi
+          echo "version=$RAW_VER" >> "$GITHUB_OUTPUT"
+          echo "Versione rilevata: $RAW_VER"
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="last"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows portable ZIP
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Analyze & Test
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Windows release
+        shell: pwsh
+        run: |
+          flutter build windows --release
+
+      - name: Package portable ZIP with version
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.meta.outputs.version }}" -replace '[^A-Za-z0-9._+-]', '_'
+          $releaseDir = "build\windows\x64\runner\Release"
+          if (-not (Test-Path "$releaseDir\action_gem.exe")) {
+            Write-Error "action_gem.exe non trovato in $releaseDir"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          $zipPath = "artifacts\action_gem-windows-portable-v$ver.zip"
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath $zipPath -Force
+          Write-Host "Creato: $zipPath"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: artifacts/action_gem-windows-portable-v*.zip
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Analyze & Test
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Android APK release
+        run: |
+          flutter build apk --release
+
+      - name: Copy APK with version suffix
+        run: |
+          VER=$(echo "${{ needs.meta.outputs.version }}" | tr -c 'A-Za-z0-9._+-' '_')
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::APK non trovato in $APK_SRC"
+            exit 1
+          fi
+          mkdir -p artifacts
+          cp "$APK_SRC" "artifacts/action_gem-android-v${VER}.apk"
+          ls -lh artifacts/
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/action_gem-android-v*.apk
+          if-no-files-found: error
+
+  sync-repo-map:
+    name: Sync repo_map.json
+    needs:
+      - meta
+      - build-windows
+      - build-android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run incremental generator
+        run: |
+          PROJECT_NAME="${{ inputs.project_name }}"
+          if [ -z "$PROJECT_NAME" ]; then
+            PROJECT_NAME="${{ github.event.repository.name }}"
+          fi
+          python3 scripts/generate_repo_map.py --project "$PROJECT_NAME"
+
+      - name: Commit & push repo_map.json if changed
+        run: |
+          if ! git diff --quiet repo_map.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add repo_map.json
+            git commit -m "chore: sync repo_map.json (v${{ needs.meta.outputs.version }}) [skip ci]"
+            git pull --rebase --autostash origin "${{ github.ref_name }}"
+            git push origin "${{ github.ref_name }}"
+          else
+            echo "Nessuna modifica in repo_map.json"
+          fi
+
+  publish-release:
+    name: Publish artifacts to GitHub Release (last)
+    needs:
+      - meta
+      - build-windows
+      - build-android
+      - sync-repo-map
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+          path: release_assets
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release_assets
+
+      - name: List assets to publish
+        run: ls -la release_assets
+
+      - name: Delete previous .zip and .apk assets on release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release '$RELEASE_TAG' non esiste ancora: nulla da rimuovere."
+            exit 0
+          fi
+
+          ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '\.(zip|apk)$' || true)
+          if [ -z "$ASSETS" ]; then
+            echo "Nessun asset .zip o .apk precedente su '$RELEASE_TAG'."
+            exit 0
+          fi
+
+          for asset in $ASSETS; do
+            echo "Rimuovo asset precedente: $asset"
+            gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+          done
+
+      - name: Update 'last' GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.release_tag }}
+          name: Action Gem (${{ needs.meta.outputs.release_tag }}) — v${{ needs.meta.outputs.version }}
+          body: |
+            Build automatica **Action Gem** versione **`v${{ needs.meta.outputs.version }}`**.
+            - Windows portatile (ZIP): `action_gem-windows-portable-v${{ needs.meta.outputs.version }}.zip`
+            - Android (APK): `action_gem-android-v${{ needs.meta.outputs.version }}.apk`
+            - Commit: `${{ github.sha }}`
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            release_assets/action_gem-windows-portable-v*.zip
+            release_assets/action_gem-android-v*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

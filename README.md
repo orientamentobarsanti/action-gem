@@ -1,0 +1,253 @@
+# 💎 Action Gem — README
+
+App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout adattivo per orchestrare repository GitHub senza clonarlo, lanciare GitHub Actions via workflow_dispatch, generare fix con AI tramite file descrittore e pushare modifiche (inclusi nuovi file) con commit atomico Git Data API.
+
+<a id="indice"></a>
+
+## 🧭 Indice
+
+- [Panoramica e flusso operativo](#panoramica-e-flusso-operativo)
+- [Funzionalità principali](#funzionalità-principali)
+- [Architettura e layout adattivo](#architettura-e-layout-adattivo)
+- [File descrittore: repo_map.json](#file-descrittore-repo_mapjson)
+- [Generazione automatica e sincronizzazione repo_map.json](#generazione-automatica-e-sincronizzazione-repo_mapjson)
+- [Configurazione API key e reset totale](#configurazione-api-key-e-reset-totale)
+- [Routing AI, fallback e gestione errori](#routing-ai-fallback-e-gestione-errori)
+- [GitHub Actions e push atomico](#github-actions-e-push-atomico)
+- [Test, build, release e pacchettizzazione](#test-build-release-e-pacchettizzazione)
+- [Risoluzione problemi comuni](#risoluzione-problemi-comuni)
+
+---
+
+<a id="panoramica-e-flusso-operativo"></a>
+
+## 🚀 Panoramica e flusso operativo
+
+Action Gem lavora direttamente sulle API REST e Git Data API di GitHub: non scarica l'intero storico o working tree in locale, riducendo tempi, spazio su disco e token consumati.
+
+1. Impostazioni (SettingsPage): inserisci owner/repo GitHub, branch predefinito, percorso del descrittore (es. repo_map.json), PAT GitHub e API key AI.
+2. Esplorazione (RepoExplorerView): carica branch, ultimi commit, albero ricorsivo, workflow .yml e repo_map.json.
+3. Fix Chat (FixChatPanel): invia task + descrittore all'AI per individuare target_files e new_files, scarica da GitHub solo i file necessari e genera modifiche complete.
+4. Revisione e Push (CommitReviewDrawer): ispeziona file modificati (MOD) e nuovi (NEW), seleziona cosa includere, modifica il messaggio di commit e spinge sul branch scelto.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="funzionalità-principali"></a>
+
+## ✨ Funzionalità principali
+
+- Esplorazione repo senza clone: albero file ricorsivo (/git/trees), lista branch, ultimi commit e anteprima file on-demand.
+- Lanciatore GitHub Actions: parsing automatico di workflow_dispatch (input testuali, obbligatori, default, opzioni) e avvio sul branch selezionato.
+- Discovery guidata dal descrittore: l'AI usa la mappa del repository per scegliere solo i file pertinenti e proporre nuovi moduli.
+- Gestione file nuovi e modificati: coda unificata con badge NEW / MOD, checkbox di inclusione e anteprima del contenuto.
+- Errori parlanti tipizzati: mappatura centralizzata di HTTP, rete, JSON/YAML e storage in AppException con suggerimenti d'azione.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="architettura-e-layout-adattivo"></a>
+
+## 🧩 Architettura e layout adattivo
+
+Il progetto adotta un'organizzazione feature-first con separazione pragmatica tra modelli, data layer e UI:
+
+.github/
+└── workflows/
+    └── release-and-sync.yml
+lib/
+├── main.dart
+├── app.dart
+├── core/
+│   ├── config/model_catalog.dart
+│   ├── errors/{app_exception.dart,error_mapper.dart}
+│   ├── layout/adaptive_scaffold.dart
+│   └── storage/secure_secrets_store.dart
+├── shared/
+│   └── widgets/
+│       ├── error_banner.dart
+│       └── code_preview.dart
+└── features/
+    ├── settings/
+    │   ├── models/app_settings.dart
+    │   ├── data/settings_repository.dart
+    │   └── presentation/settings_page.dart
+    ├── github_repo/
+    │   ├── models/repo_models.dart
+    │   ├── data/{github_api_client.dart,descriptor_parser.dart}
+    │   └── presentation/{repo_explorer_view.dart,workflow_runner_sheet.dart}
+    ├── ai_orchestrator/
+    │   ├── models/ai_fix_plan.dart
+    │   └── data/{ai_provider_client.dart,ai_router_service.dart}
+    ├── fix_chat/
+    │   ├── models/chat_message.dart
+    │   └── presentation/fix_chat_panel.dart
+    └── commit_review/
+        ├── models/pending_change.dart
+        └── presentation/commit_review_drawer.dart
+scripts/
+└── generate_repo_map.py
+test/
+├── descriptor_parser_test.dart
+├── error_mapper_test.dart
+└── ai_router_service_test.dart
+repo_map.json
+repo_map_model.json
+README.md
+pubspec.yaml
+
+- Desktop / schermi larghi (>= 900dp): NavigationRail laterale e viste affiancate (es. albero/commit + anteprima file, lista modifiche + preview).
+- Android / schermi compatti: NavigationBar in basso, tab/sheet ottimizzati per il tocco e tastiera.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="file-descrittore-repo_mapjson"></a>
+
+## 🗺️ File descrittore: repo_map.json
+
+Il file descrittore mappa i file del repository target alle loro responsabilità, funzionalità ed export così che Action Gem capisca dove intervenire senza leggere tutto il codice.
+
+Come crearlo:
+1. Parti dal modello di riferimento presente nel progetto: repo_map_model.json.
+2. Duplicalo o rinominalo in repo_map.json (oppure un altro percorso coerente con il campo "File descrittore repo" nelle Impostazioni).
+3. Elenca in files i percorsi relativi dalla root del repo con role, features ed exports (o una breve stringa descrittiva).
+
+Esempio di struttura:
+
+{
+  "project": "action_gem",
+  "summary": "Client GitHub + AI orchestrator",
+  "files": {
+    "lib/app.dart": {
+      "role": "Shell adattiva e navigazione tra sezioni",
+      "features": ["adaptive_layout", "tabs"],
+      "exports": ["ActionGemApp"]
+    },
+    "lib/features/github_repo/data/github_api_client.dart": "API GitHub, workflow_dispatch e push atomico"
+  }
+}
+
+Come inserirlo nel repo target e usarlo:
+1. Committa repo_map.json nella root (o nella cartella scelta) del branch su cui lavori.
+2. Apri Impostazioni in Action Gem e imposta "File descrittore repo" (es. repo_map.json).
+3. Vai su Repo e premi Aggiorna: il chip mostrerà il numero di file mappati.
+4. In Fix Chat, il descrittore viene usato nella fase di discovery. Se manca o non è valido, l'app fa fallback sull'elenco dei percorsi dell'albero del repository.
+5. Mantienilo allineato quando aggiungi o rinomini file (puoi anche chiedere alla Fix Chat di aggiornare repo_map.json insieme alla fix).
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="generazione-automatica-e-sincronizzazione-repo_mapjson"></a>
+
+## 🔄 Generazione automatica e sincronizzazione repo_map.json
+
+Per evitare di aggiornare a mano la mappa del progetto a ogni modifica, Action Gem supporta una generazione incrementale in due fasi:
+
+1. Scanner locale deterministico (scripts/generate_repo_map.py):
+   - Scansiona la directory del progetto ignorando cartelle di build/cache/IDE e i file generati.
+   - Estrae i simboli principali (classi, enum, mixin, funzioni, export) con regex estendibili per linguaggio.
+   - Preserva role e features già presenti nel repo_map.json esistente (idempotente).
+   - Aggiorna l'elenco dei file e contrassegna con "Da descrivere:" solo i nuovi moduli.
+
+Comando locale:
+
+python3 scripts/generate_repo_map.py --project action_gem
+
+2. Sincronizzazione in CI con GitHub Actions (.github/workflows/release-and-sync.yml):
+   - Il job sync-repo-map gira dopo i build paralleli Windows e Android, rigenera repo_map.json e lo committa con [skip ci] + rebase/autostash solo se ci sono modifiche.
+   - Puoi avviare l'intero flusso anche da Action Gem -> Repo -> Actions tramite workflow_dispatch (impostando project_name e release_tag, default last).
+   - Arricchimento AI opzionale: in Fix Chat puoi chiedere di compilare solo le voci "Da descrivere:" senza rigenerare l'intero file.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="configurazione-api-key-e-reset-totale"></a>
+
+## 🔐 Configurazione API key e reset totale
+
+- Storage: le chiavi (GitHub PAT, Gemini, OpenAI, Anthropic) e le impostazioni passano da SecureSecretsStore (flutter_secure_storage, con EncryptedSharedPreferences su Android e supporto Windows).
+- Permessi GitHub Fine-Grained PAT sul repository target:
+  - Contents: Read & Write
+  - Actions: Read & Write
+  - Metadata: Read-only
+- Reset totale memoria: in Impostazioni il pulsante "Reset totale memoria" chiede conferma, svuota la cache in memoria e cancella lo storage sicuro, forzando il reinserimento delle chiavi.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="routing-ai-fallback-e-gestione-errori"></a>
+
+## 🤖 Routing AI, fallback e gestione errori
+
+AiRouterService costruisce una catena ordinata a partire da provider e modello preferiti (ModelCatalog.buildOrderedChain).
+
+- Quando "Fallback automatico su quota/token esauriti" è attivo, su 429, quota esaurita, MAX_TOKENS, superamento della finestra di contesto stimata o errori di parsing JSON l'app passa al modello/provider successivo disponibile e registra l'esito nei log di routing in chat.
+- Errori come MISSING_GITHUB_PAT, MISSING_AI_KEYS, REPO_NOT_CONFIGURED, CONFLICT_OR_UNPROCESSABLE e ALL_AI_ROUTES_FAILED espongono code, userMessage e suggerimento operativo.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="github-actions-e-push-atomico"></a>
+
+## ⚙️ GitHub Actions e push atomico
+
+- Workflow dispatch: legge i file in .github/workflows, individua quelli con workflow_dispatch, estrae inputs (incluse options per i menu a tendina) e invia /dispatches sul branch scelto.
+- Push atomico (Git Data API): per i file selezionati in Commit crea i blob UTF-8, genera un nuovo tree su base_tree, crea il commit e aggiorna refs/heads/<branch> con force: false (evitando sovrascritture silenziose in caso di conflitto).
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="test-build-release-e-pacchettizzazione"></a>
+
+## 🛠️ Test, build, release e pacchettizzazione
+
+Analisi e test unitari:
+
+flutter pub get
+flutter analyze
+flutter test
+
+Android (APK / App Bundle):
+
+flutter build apk --release
+# oppure
+flutter build appbundle --release
+
+Windows .exe portatile (ZIP):
+
+flutter build windows --release
+
+Comprimi in .zip la cartella build\windows\x64\runner\Release (contiene action_gem.exe e le DLL di runtime) per distribuirla senza installer.
+
+Pipeline CI/CD completa (.github/workflows/release-and-sync.yml):
+- Job meta: estrae la versione da pubspec.yaml e risolve il tag di release (default: last).
+- Build paralleli: build-windows (ZIP portatile action_gem-windows-portable-v<ver>.zip con analyze e test) e build-android (APK action_gem-android-v<ver>.apk con analyze e test).
+- Job sync-repo-map: rigenera repo_map.json in modo incrementale, committa con [skip ci] e fa rebase/autostash + push sul branch.
+- Job publish-release: verifica con gh release view se la release esiste, elimina i precedenti asset .zip e .apk tramite gh release delete-asset <tag> <asset> --yes e pubblica i nuovi pacchetti sulla release last con softprops/action-gh-release@v2.
+- Prevenzione loop e concorrenza: concurrency group su github.ref, paths-ignore su repo_map.json e README.md, e [skip ci] sul commit del descrittore.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="risoluzione-problemi-comuni"></a>
+
+## 🩺 Risoluzione problemi comuni
+
+- 401 / 403 su GitHub: verifica scadenza del PAT, accesso al repository e permessi Contents + Actions.
+- Conflitto (409/422) al push: il branch remoto è avanzato; aggiorna in Repo, verifica le modifiche in Commit e riprova.
+- Descrittore ignorato: controlla che il percorso in Impostazioni corrisponda esattamente al file presente sul branch e che la sintassi JSON/YAML sia valida.
+- Tutti i modelli AI falliscono: controlla le chiavi inserite in Impostazioni o riduci il numero di file target in una singola richiesta.
+- Release last senza asset precedenti: il job publish-release verifica con gh release view se il tag esiste e salta la rimozione senza errore al primo avvio.
+- Firma APK per distribuzione esterna: configura la keystore in android/app/build.gradle.kts prima di eseguire flutter build apk --release.
+
+[⬆️ Torna su](#indice)

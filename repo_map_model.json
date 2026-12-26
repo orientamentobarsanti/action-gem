@@ -1,0 +1,11 @@
+{
+  "project": "action_gem",
+  "summary": "Client GitHub + AI orchestrator",
+  "files": {
+    "lib/app.dart": {
+      "role": "Shell adattiva e navigazione",
+      "features": ["adaptive_layout", "tabs"],
+      "exports": ["ActionGemApp"]
+    }
+  }
+}

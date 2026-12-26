@@ -1,0 +1,172 @@
+{
+  "project": "action_gem",
+  "version": "0.1.0+1",
+  "summary": "App multipiattaforma Flutter (Windows .exe portatile e Android) con layout adattivo per esplorare repository GitHub senza clone, lanciare GitHub Actions via workflow_dispatch, orchestrare fix AI con fallback e pushare modifiche (inclusi nuovi file) tramite commit atomico Git Data API.",
+  "descriptor_conventions": {
+    "role": "Descrizione sintetica della responsabilità del file",
+    "features": "Tag funzionali usati per la discovery mirata dei file",
+    "exports": "Classi, enum, provider o funzioni principali esposte"
+  },
+  "files": {
+    "pubspec.yaml": {
+      "role": "Manifest Flutter del package action_gem e dipendenze (flutter_riverpod, dio, flutter_secure_storage, yaml)",
+      "features": ["bootstrap", "dependencies", "multiplatform"],
+      "exports": ["action_gem"]
+    },
+    "README.md": {
+      "role": "Documentazione completa con indice ad ancore, generazione incrementale repo_map.json, permessi PAT, fallback AI, release last e build Windows/Android",
+      "features": ["documentation", "build_guide", "descriptor_guide", "sync_guide", "release_guide"],
+      "exports": []
+    },
+    "repo_map.json": {
+      "role": "Descrittore completo del repository con mapping file, funzionalità ed export per la discovery AI",
+      "features": ["descriptor", "file_discovery", "metadata"],
+      "exports": []
+    },
+    ".github/workflows/release-and-sync.yml": {
+      "role": "Pipeline CI/CD con build paralleli Windows ZIP portatile e Android APK, sync incrementale repo_map.json, pulizia asset .zip/.apk precedenti e publish su release last",
+      "features": ["ci_cd", "windows_build", "android_build", "descriptor_sync", "github_release"],
+      "exports": ["Build, Sync Map & Release (last)"]
+    },
+    "scripts/generate_repo_map.py": {
+      "role": "Script Python idempotente per generare e aggiornare repo_map.json in modo incrementale estraendo export e tag",
+      "features": ["scripts", "descriptor_generation", "ci_sync"],
+      "exports": ["should_ignore", "extract_exports", "infer_features", "main"]
+    },
+    "lib/main.dart": {
+      "role": "Entry point dell'applicazione con inizializzazione binding e ProviderScope",
+      "features": ["bootstrap", "state_root"],
+      "exports": ["main"]
+    },
+    "lib/app.dart": {
+      "role": "Root MaterialApp con temi chiaro/scuro, provider condivisi e navigazione tra Repo, Fix Chat, Commit e Impostazioni",
+      "features": ["navigation", "theme", "providers"],
+      "exports": ["ActionGemApp", "secureSecretsStoreProvider", "selectedTabProvider"]
+    },
+    "lib/core/config/model_catalog.dart": {
+      "role": "Catalogo modelli AI (Gemini, OpenAI, Anthropic), limiti di contesto e costruzione della catena ordinata di fallback",
+      "features": ["ai_routing", "fallback_chain", "model_catalog"],
+      "exports": ["ModelRouteSpec", "ModelCatalog"]
+    },
+    "lib/core/errors/app_exception.dart": {
+      "role": "Modello di errore tipizzato e parlante con categorie, codici, suggerimenti operativi e flag di retry",
+      "features": ["error_handling", "diagnostics"],
+      "exports": ["AppErrorCategory", "AppException"]
+    },
+    "lib/core/errors/error_mapper.dart": {
+      "role": "Normalizzazione centralizzata di DioException, SocketException, TimeoutException, JSON/YAML e HTTP status in AppException",
+      "features": ["error_mapping", "quota_detection", "rate_limit_detection"],
+      "exports": ["ErrorMapper"]
+    },
+    "lib/core/layout/adaptive_scaffold.dart": {
+      "role": "Scaffold adattivo con NavigationRail e split-view su desktop/schermi larghi (>= 900dp) e NavigationBar su Android",
+      "features": ["adaptive_layout", "responsive_ui", "android_windows_ui"],
+      "exports": ["AdaptiveNavItem", "AdaptiveScaffold"]
+    },
+    "lib/core/storage/secure_secrets_store.dart": {
+      "role": "Gestione sicura di API key e dati grezzi tramite flutter_secure_storage con cache in memoria e wipeAllMemoryAndStorage",
+      "features": ["secrets_storage", "memory_reset", "security"],
+      "exports": ["SecretKey", "SecureSecretsStore"]
+    },
+    "lib/shared/widgets/error_banner.dart": {
+      "role": "Banner condiviso per mostrare AppException con codice, suggerimento, azione Riprova e chiusura",
+      "features": ["shared_widgets", "error_ui", "retry_action"],
+      "exports": ["ErrorBanner"]
+    },
+    "lib/shared/widgets/code_preview.dart": {
+      "role": "Widget condiviso di anteprima codice con numerazione righe, badge stato, scorrimento orizzontale e copia negli appunti",
+      "features": ["shared_widgets", "code_preview", "clipboard"],
+      "exports": ["CodePreview"]
+    },
+    "lib/features/settings/models/app_settings.dart": {
+      "role": "Modelli per configurazione repository, descrittore, provider/modello AI, fallback automatico e bundle chiavi segrete",
+      "features": ["settings_model", "ai_providers", "secrets_bundle"],
+      "exports": ["AiProviderKind", "AppSettings", "SecretsBundle"]
+    },
+    "lib/features/settings/data/settings_repository.dart": {
+      "role": "Persistenza, validazione, caricamento e reset totale (memoria + storage) di impostazioni e segreti",
+      "features": ["settings_persistence", "validation", "reset_all"],
+      "exports": ["SettingsRepository"]
+    },
+    "lib/features/settings/presentation/settings_page.dart": {
+      "role": "Schermata Impostazioni con form chiavi API, visibilità toggle, routing AI e modale di conferma per il reset totale",
+      "features": ["settings_ui", "api_keys_ui", "reset_confirmation"],
+      "exports": ["settingsRepositoryProvider", "SettingsState", "SettingsController", "settingsControllerProvider", "SettingsPage"]
+    },
+    "lib/features/github_repo/models/repo_models.dart": {
+      "role": "DTO per branch, commit, nodi dell'albero ricorsivo, workflow GitHub Actions, input workflow_dispatch e mapping descrittore",
+      "features": ["github_models", "workflow_inputs", "descriptor_models"],
+      "exports": ["BranchInfo", "CommitInfo", "RepoEntryType", "TreeEntry", "WorkflowInputSpec", "WorkflowFile", "DescriptorFileMapping", "RepoDescriptor"]
+    },
+    "lib/features/github_repo/data/github_api_client.dart": {
+      "role": "Client GitHub REST e Git Data API: branch, commit, albero ricorsivo, lettura file, parsing workflow_dispatch, dispatch e push atomico",
+      "features": ["github_explorer", "workflow_dispatch", "atomic_push", "no_clone"],
+      "exports": ["CommitPushResult", "GithubApiClient"]
+    },
+    "lib/features/github_repo/data/descriptor_parser.dart": {
+      "role": "Parser e validatore per file descrittore JSON/YAML con mapping percorso -> ruolo, funzionalità ed export",
+      "features": ["descriptor_parsing", "json_yaml_support"],
+      "exports": ["DescriptorParser"]
+    },
+    "lib/features/github_repo/presentation/repo_explorer_view.dart": {
+      "role": "Vista adattiva per esplorare albero file, filtrare percorsi, ispezionare commit/anteprime e aprire il runner GitHub Actions",
+      "features": ["repo_explorer_ui", "file_preview", "commit_history"],
+      "exports": ["githubApiClientProvider", "RepoExplorerState", "RepoExplorerController", "repoExplorerControllerProvider", "RepoExplorerView"]
+    },
+    "lib/features/github_repo/presentation/workflow_runner_sheet.dart": {
+      "role": "Bottom sheet dinamico per selezionare workflow .yml e branch, compilare gli input workflow_dispatch e avviare l'esecuzione",
+      "features": ["workflow_runner_ui", "dispatch_inputs"],
+      "exports": ["DispatchWorkflowCallback", "WorkflowRunnerSheet"]
+    },
+    "lib/features/ai_orchestrator/models/ai_fix_plan.dart": {
+      "role": "Schemi strutturati per selezione file, proposte di modifica/creazione, estrazione JSON resiliente e gestione risposte troncate",
+      "features": ["ai_schema", "json_extraction", "file_discovery_model"],
+      "exports": ["AiFileSelectionPlan", "AiChangeAction", "AiProposedFileChange", "AiFixGenerationResult", "JsonPayloadExtractor"]
+    },
+    "lib/features/ai_orchestrator/data/ai_provider_client.dart": {
+      "role": "Interfaccia e client HTTP strutturati per Gemini, OpenAI e Anthropic con controllo chiavi e rilevamento MAX_TOKENS",
+      "features": ["gemini_client", "openai_client", "anthropic_client"],
+      "exports": ["AiCompletionRequest", "AiProviderClient", "GeminiProviderClient", "OpenAiProviderClient", "AnthropicProviderClient"]
+    },
+    "lib/features/ai_orchestrator/data/ai_router_service.dart": {
+      "role": "Orchestrazione a due fasi (discovery file + generazione fix) con fallback automatico su 429/quota/contesto e log dei tentativi",
+      "features": ["ai_router", "quota_fallback", "context_guard", "attempt_logs"],
+      "exports": ["AiRouteAttemptLog", "AiRouterService"]
+    },
+    "lib/features/fix_chat/models/chat_message.dart": {
+      "role": "Modelli per fasi della pipeline di fix e messaggi di chat con file target, nuovi file, log di fallback ed errori",
+      "features": ["chat_models", "fix_pipeline_phases"],
+      "exports": ["ChatRole", "FixPhase", "ChatMessage"]
+    },
+    "lib/features/fix_chat/presentation/fix_chat_panel.dart": {
+      "role": "Pannello chat che invia task + descrittore, scarica solo i file target da GitHub, genera fix/nuovi file e collega la review",
+      "features": ["fix_chat_ui", "targeted_file_fetch", "fix_generation"],
+      "exports": ["aiRouterServiceProvider", "OnFixGeneratedCallback", "onFixGeneratedProvider", "FixChatState", "FixChatController", "fixChatControllerProvider", "FixChatPanel"]
+    },
+    "lib/features/commit_review/models/pending_change.dart": {
+      "role": "Modello delle modifiche in coda (modify/create), motivazione, contenuto e stato di selezione per il commit",
+      "features": ["commit_queue_model", "new_files_support"],
+      "exports": ["PendingChangeType", "PendingChange"]
+    },
+    "lib/features/commit_review/presentation/commit_review_drawer.dart": {
+      "role": "Vista/drawer di revisione con anteprima file, badge NEW/MOD, selezione checkbox, messaggio editabile e push atomico su branch",
+      "features": ["commit_review_ui", "diff_preview", "atomic_push_ui"],
+      "exports": ["CommitReviewState", "CommitReviewController", "commitReviewControllerProvider", "CommitReviewDrawer"]
+    },
+    "test/descriptor_parser_test.dart": {
+      "role": "Test unitari per il parsing del descrittore JSON e la gestione dell'errore su file vuoto",
+      "features": ["unit_tests", "descriptor_parsing"],
+      "exports": ["main"]
+    },
+    "test/error_mapper_test.dart": {
+      "role": "Test unitari per la mappatura di rate limit HTTP 429 e disconnessioni di rete in AppException",
+      "features": ["unit_tests", "error_mapping"],
+      "exports": ["main"]
+    },
+    "test/ai_router_service_test.dart": {
+      "role": "Test unitari sul fallback automatico da Gemini a OpenAI in caso di quota esaurita e verifica log dei tentativi",
+      "features": ["unit_tests", "ai_fallback"],
+      "exports": ["main"]
+    }
+  }
+}
