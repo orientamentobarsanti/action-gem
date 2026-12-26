@@ -3,11 +3,16 @@ name: Build, Sync Map & Release (last)
 on:
   workflow_dispatch:
     inputs:
-      project_name:
-        description: "Nome progetto per repo_map.json"
+      build_windows:
+        description: "Avvia build Windows portable (.zip)"
         required: false
-        default: "action_gem"
-        type: string
+        default: false
+        type: boolean
+      build_android:
+        description: "Avvia build Android moderno arm64-v8a (.apk)"
+        required: false
+        default: false
+        type: boolean
       release_tag:
         description: "Tag release da aggiornare (default: last)"
         required: false
@@ -60,10 +65,10 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-  build-windows:
-    name: Build Windows portable ZIP
+  test:
+    name: Analyze & Test (preliminary)
     needs: meta
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,16 +80,35 @@ jobs:
           cache: true
 
       - name: Analyze & Test
-        shell: pwsh
         run: |
           flutter pub get
           flutter analyze
           flutter test
 
+  build-windows:
+    name: Build Windows portable ZIP
+    needs:
+      - meta
+      - test
+    if: github.event_name == 'workflow_dispatch' && inputs.build_windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies
+        shell: pwsh
+        run: flutter pub get
+
       - name: Build Windows release
         shell: pwsh
-        run: |
-          flutter build windows --release
+        run: flutter build windows --release
 
       - name: Package portable ZIP with version
         shell: pwsh
@@ -108,8 +132,11 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    name: Build Android APK
-    needs: meta
+    name: Build Android APK (arm64-v8a)
+    needs:
+      - meta
+      - test
+    if: github.event_name == 'workflow_dispatch' && inputs.build_android
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -127,22 +154,18 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: Analyze & Test
-        run: |
-          flutter pub get
-          flutter analyze
-          flutter test
+      - name: Install dependencies
+        run: flutter pub get
 
-      - name: Build Android APK release
-        run: |
-          flutter build apk --release
+      - name: Build Android APK release (split per ABI)
+        run: flutter build apk --release --split-per-abi
 
-      - name: Copy APK with version suffix
+      - name: Copy arm64-v8a APK with version suffix
         run: |
           VER=$(echo "${{ needs.meta.outputs.version }}" | tr -c 'A-Za-z0-9._+-' '_')
-          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          APK_SRC="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
           if [ ! -f "$APK_SRC" ]; then
-            echo "::error::APK non trovato in $APK_SRC"
+            echo "::error::APK arm64-v8a non trovato in $APK_SRC"
             exit 1
           fi
           mkdir -p artifacts
@@ -160,8 +183,8 @@ jobs:
     name: Sync repo_map.json
     needs:
       - meta
-      - build-windows
-      - build-android
+      - test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -176,10 +199,7 @@ jobs:
 
       - name: Run incremental generator
         run: |
-          PROJECT_NAME="${{ inputs.project_name }}"
-          if [ -z "$PROJECT_NAME" ]; then
-            PROJECT_NAME="${{ github.event.repository.name }}"
-          fi
+          PROJECT_NAME="${{ github.event.repository.name }}"
           python3 scripts/generate_repo_map.py --project "$PROJECT_NAME"
 
       - name: Commit & push repo_map.json if changed
@@ -201,16 +221,20 @@ jobs:
       - meta
       - build-windows
       - build-android
-      - sync-repo-map
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (needs.build-windows.result == 'success' || needs.build-android.result == 'success')
     runs-on: ubuntu-latest
     steps:
-      - name: Download Windows artifact
+      - name: Download Windows artifact (if built)
+        if: needs.build-windows.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: windows-portable
           path: release_assets
 
-      - name: Download Android artifact
+      - name: Download Android artifact (if built)
+        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: android-apk
@@ -219,19 +243,30 @@ jobs:
       - name: List assets to publish
         run: ls -la release_assets
 
-      - name: Delete previous .zip and .apk assets on release
+      - name: Delete previous matching assets on release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+          WIN_BUILT: ${{ needs.build-windows.result }}
+          APK_BUILT: ${{ needs.build-android.result }}
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release '$RELEASE_TAG' non esiste ancora: nulla da rimuovere."
             exit 0
           fi
 
-          ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '\.(zip|apk)$' || true)
+          PATTERN=""
+          if [ "$WIN_BUILT" = "success" ] && [ "$APK_BUILT" = "success" ]; then
+            PATTERN='\.(zip|apk)$'
+          elif [ "$WIN_BUILT" = "success" ]; then
+            PATTERN='\.zip$'
+          elif [ "$APK_BUILT" = "success" ]; then
+            PATTERN='\.apk$'
+          fi
+
+          ASSETS=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E "$PATTERN" || true)
           if [ -z "$ASSETS" ]; then
-            echo "Nessun asset .zip o .apk precedente su '$RELEASE_TAG'."
+            echo "Nessun asset precedente da rimuovere su '$RELEASE_TAG'."
             exit 0
           fi
 
@@ -240,21 +275,36 @@ jobs:
             gh release delete-asset "$RELEASE_TAG" "$asset" --yes
           done
 
+      - name: Collect files to publish
+        id: files
+        shell: bash
+        run: |
+          FILES=""
+          if ls release_assets/action_gem-windows-portable-v*.zip >/dev/null 2>&1; then
+            FILES="${FILES}release_assets/action_gem-windows-portable-v*.zip"$'\n'
+          fi
+          if ls release_assets/action_gem-android-v*.apk >/dev/null 2>&1; then
+            FILES="${FILES}release_assets/action_gem-android-v*.apk"$'\n'
+          fi
+          {
+            echo "list<<EOF"
+            printf "%s" "$FILES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Update 'last' GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.release_tag }}
           name: Action Gem (${{ needs.meta.outputs.release_tag }}) — v${{ needs.meta.outputs.version }}
           body: |
-            Build automatica **Action Gem** versione **`v${{ needs.meta.outputs.version }}`**.
-            - Windows portatile (ZIP): `action_gem-windows-portable-v${{ needs.meta.outputs.version }}.zip`
-            - Android (APK): `action_gem-android-v${{ needs.meta.outputs.version }}.apk`
+            Build **Action Gem** versione **`v${{ needs.meta.outputs.version }}`**.
+            - Windows portatile (ZIP): `action_gem-windows-portable-v${{ needs.meta.outputs.version }}.zip` (se selezionato)
+            - Android moderno `arm64-v8a` (APK): `action_gem-android-v${{ needs.meta.outputs.version }}.apk` (se selezionato)
             - Commit: `${{ github.sha }}`
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
-          files: |
-            release_assets/action_gem-windows-portable-v*.zip
-            release_assets/action_gem-android-v*.apk
+          files: ${{ steps.files.outputs.list }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

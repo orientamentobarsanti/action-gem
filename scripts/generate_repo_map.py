@@ -23,6 +23,7 @@ DEFAULT_IGNORES = {
     "ios",
     "macos",
     "linux",
+    "web",
     "windows",
     "android/.gradle",
 }

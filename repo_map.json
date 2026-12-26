@@ -95,7 +95,7 @@
       ]
     },
     "lib/core/theme/app_theme.dart": {
-      "role": "Da descrivere: app_theme.dart",
+      "role": "Specifica i temi disponibili personalizzati",
       "features": [],
       "exports": [
         "ActionGemTheme"
@@ -334,7 +334,7 @@
       ]
     },
     "repo_map_model.json": {
-      "role": "Da descrivere: repo_map_model.json",
+      "role": "Modello di contratto json di repo_map",
       "features": [],
       "exports": []
     },
@@ -381,11 +381,6 @@
       "exports": [
         "main"
       ]
-    },
-    "web/manifest.json": {
-      "role": "Da descrivere: manifest.json",
-      "features": [],
-      "exports": []
     }
   }
 }

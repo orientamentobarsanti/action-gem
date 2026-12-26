@@ -66,6 +66,7 @@ lib/
 │   ├── errors/{app_exception.dart,error_mapper.dart}
 │   ├── layout/adaptive_scaffold.dart
 │   └── storage/secure_secrets_store.dart
+|   └── theme/app_theme.dart
 ├── shared/
 │   └── widgets/
 │       ├── error_banner.dart
