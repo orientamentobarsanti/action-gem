@@ -79,6 +79,10 @@ Il progetto adotta un'organizzazione feature-first con separazione pragmatica tr
 └── workflows/
     └── build-release.yml
     └── sync-repo-map.yml
+└── assets/
+    └── icon/
+        ├── action_gem_1024.png
+        ├── action_gem_foreground.png
 └── docs/
     └── sync-repo-map.md   
 lib/
@@ -253,7 +257,7 @@ Pipeline CI/CD completa (.github/workflows/build-release.yml):
 
 ## <a id="todo"></a>✅ TO DO
 
-- [] Aggiungere icona app
+- [x] Aggiungere icona app
 
 
 [⬆️ Torna all'indice](#indice)
