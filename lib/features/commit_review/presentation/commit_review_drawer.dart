@@ -66,12 +66,39 @@ class CommitReviewState {
   }
 }
 
-class CommitReviewController extends StateNotifier<CommitReviewState> {
-  final Ref _ref;
+AiFixGenerationResult? _extractLatestResult(Object? state) {
+  if (state == null) return null;
+  try {
+    final dynamic dyn = state;
+    final candidate = dyn.latestResult;
+    if (candidate is AiFixGenerationResult) return candidate;
+  } catch (_) {
+    // Se lo stato non espone ancora latestResult durante la migrazione
+  }
+  return null;
+}
 
-  CommitReviewController(this._ref) : super(const CommitReviewState());
+class CommitReviewController extends Notifier<CommitReviewState> {
+  @override
+  CommitReviewState build() {
+    ref.listen<Object?>(fixChatControllerProvider, (prev, next) {
+      final res = _extractLatestResult(next);
+      final prevRes = _extractLatestResult(prev);
+      if (res != null && res != prevRes) {
+        loadFromAiResult(res);
+      }
+    });
 
-  void loadFromAiResult(AiFixGenerationResult result) {
+    final initialFix =
+        _extractLatestResult(ref.read(fixChatControllerProvider));
+    if (initialFix != null) {
+      return _stateFromAiResult(initialFix);
+    }
+
+    return const CommitReviewState();
+  }
+
+  CommitReviewState _stateFromAiResult(AiFixGenerationResult result) {
     final mapped = result.changes
         .map(
           (c) => PendingChange(
@@ -86,13 +113,17 @@ class CommitReviewController extends StateNotifier<CommitReviewState> {
         )
         .toList();
 
-    state = CommitReviewState(
+    return CommitReviewState(
       commitMessage: result.commitMessage,
       summary: result.summary,
       modelUsed: result.modelUsed,
       changes: mapped,
       activePreviewIndex: 0,
     );
+  }
+
+  void loadFromAiResult(AiFixGenerationResult result) {
+    state = _stateFromAiResult(result);
   }
 
   void setCommitMessage(String message) {
@@ -139,7 +170,7 @@ class CommitReviewController extends StateNotifier<CommitReviewState> {
       return;
     }
 
-    final settingsState = _ref.read(settingsControllerProvider);
+    final settingsState = ref.read(settingsControllerProvider);
     final settings = settingsState.settings;
     final token = settingsState.secrets.githubPat;
 
@@ -166,7 +197,7 @@ class CommitReviewController extends StateNotifier<CommitReviewState> {
         for (final item in selected) item.path: item.content,
       };
 
-      final result = await _ref.read(githubApiClientProvider).pushAtomicChanges(
+      final result = await ref.read(githubApiClientProvider).pushAtomicChanges(
             token: token,
             owner: settings.owner,
             repo: settings.repo,
@@ -182,37 +213,25 @@ class CommitReviewController extends StateNotifier<CommitReviewState> {
         lastPushResult: result,
       );
 
-      await _ref
+      await ref
           .read(repoExplorerControllerProvider.notifier)
           .refreshRepo(branchOverride: result.branch);
     } catch (e) {
       state = state.copyWith(
         isPushing: false,
-        error: ErrorMapper.fromAny(e,
-            context: 'CommitReviewController.pushSelected'),
+        error: ErrorMapper.fromAny(
+          e,
+          context: 'CommitReviewController.pushSelected',
+        ),
       );
     }
   }
 }
 
 final commitReviewControllerProvider =
-    StateNotifierProvider<CommitReviewController, CommitReviewState>((ref) {
-  final controller = CommitReviewController(ref);
-
-  final initialFix = ref.read(fixChatControllerProvider).latestResult;
-  if (initialFix != null) {
-    controller.loadFromAiResult(initialFix);
-  }
-
-  ref.listen(fixChatControllerProvider, (prev, next) {
-    final res = next.latestResult;
-    if (res != null && res != prev?.latestResult) {
-      controller.loadFromAiResult(res);
-    }
-  });
-
-  return controller;
-});
+    NotifierProvider<CommitReviewController, CommitReviewState>(
+  CommitReviewController.new,
+);
 
 class CommitReviewDrawer extends ConsumerStatefulWidget {
   final bool isDrawer;
@@ -508,3 +527,5 @@ class _ChangePreview extends StatelessWidget {
     );
   }
 }
+
+

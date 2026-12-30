@@ -20,7 +20,7 @@ class SecureSecretsStore {
   SecureSecretsStore({FlutterSecureStorage? storage})
       : _storage = storage ??
             const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
+              aOptions: AndroidOptions(),
             );
 
   Future<String?> read(SecretKey key) async {

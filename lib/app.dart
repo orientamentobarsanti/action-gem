@@ -13,9 +13,25 @@ final secureSecretsStoreProvider = Provider<SecureSecretsStore>((ref) {
   return SecureSecretsStore();
 });
 
-final selectedTabProvider = StateProvider<int>((ref) => 0);
+class SelectedTabNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
+  void set(int value) => state = value;
+}
+
+final selectedTabProvider =
+    NotifierProvider<SelectedTabNotifier, int>(SelectedTabNotifier.new);
+
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => ThemeMode.system;
+
+  void set(ThemeMode value) => state = value;
+}
+
+final themeModeProvider =
+    NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
 
 class ActionGemApp extends ConsumerWidget {
   const ActionGemApp({super.key});
@@ -41,12 +57,12 @@ class ActionGemApp extends ConsumerWidget {
         selectedIcon: Icons.chat_bubble,
         builder: (_) => FixChatPanel(
           onOpenCommitReview: () =>
-              ref.read(selectedTabProvider.notifier).state = 2,
+              ref.read(selectedTabProvider.notifier).set(2),
         ),
       ),
       AdaptiveNavItem(
         label: pendingChangesCount > 0
-            ? 'Commit (\$pendingChangesCount)'
+            ? 'Commit ($pendingChangesCount)'
             : 'Commit',
         icon: Icons.publish_outlined,
         selectedIcon: Icons.publish,
@@ -70,8 +86,7 @@ class ActionGemApp extends ConsumerWidget {
         title: 'Action Gem',
         items: navItems,
         selectedIndex: selectedIndex,
-        onSelectIndex: (idx) =>
-            ref.read(selectedTabProvider.notifier).state = idx,
+        onSelectIndex: (idx) => ref.read(selectedTabProvider.notifier).set(idx),
         trailingFooter: const Icon(Icons.devices, size: 20),
       ),
     );

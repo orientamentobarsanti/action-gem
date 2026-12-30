@@ -77,13 +77,12 @@ class RepoExplorerState {
   }
 }
 
-class RepoExplorerController extends StateNotifier<RepoExplorerState> {
-  final Ref _ref;
-
-  RepoExplorerController(this._ref) : super(const RepoExplorerState());
+class RepoExplorerController extends Notifier<RepoExplorerState> {
+  @override
+  RepoExplorerState build() => const RepoExplorerState();
 
   Future<void> refreshRepo({String? branchOverride}) async {
-    final settingsState = _ref.read(settingsControllerProvider);
+    final settingsState = ref.read(settingsControllerProvider);
     final settings = settingsState.settings;
     if (!settings.hasValidRepoTarget) {
       state = state.copyWith(
@@ -110,15 +109,15 @@ class RepoExplorerController extends StateNotifier<RepoExplorerState> {
     );
 
     try {
-      final secrets = _ref.read(settingsControllerProvider).secrets;
+      final secrets = ref.read(settingsControllerProvider).secrets;
       final token = secrets.githubPat.isNotEmpty
           ? secrets.githubPat
-          : (await _ref
+          : (await ref
                   .read(secureSecretsStoreProvider)
                   .read(SecretKey.githubPat)) ??
               '';
 
-      final api = _ref.read(githubApiClientProvider);
+      final api = ref.read(githubApiClientProvider);
       final branches = await api.listBranches(
         token: token,
         owner: settings.owner,
@@ -185,8 +184,8 @@ class RepoExplorerController extends StateNotifier<RepoExplorerState> {
   }
 
   Future<void> openFile(String path) async {
-    final settings = _ref.read(settingsControllerProvider).settings;
-    final token = _ref.read(settingsControllerProvider).secrets.githubPat;
+    final settings = ref.read(settingsControllerProvider).settings;
+    final token = ref.read(settingsControllerProvider).secrets.githubPat;
     if (!settings.hasValidRepoTarget) return;
 
     state = state.copyWith(
@@ -195,7 +194,7 @@ class RepoExplorerController extends StateNotifier<RepoExplorerState> {
       clearError: true,
     );
     try {
-      final content = await _ref.read(githubApiClientProvider).getFileContent(
+      final content = await ref.read(githubApiClientProvider).getFileContent(
             token: token,
             owner: settings.owner,
             repo: settings.repo,
@@ -219,9 +218,9 @@ class RepoExplorerController extends StateNotifier<RepoExplorerState> {
     required String branch,
     required Map<String, String> inputs,
   }) async {
-    final settings = _ref.read(settingsControllerProvider).settings;
-    final token = _ref.read(settingsControllerProvider).secrets.githubPat;
-    await _ref.read(githubApiClientProvider).dispatchWorkflow(
+    final settings = ref.read(settingsControllerProvider).settings;
+    final token = ref.read(settingsControllerProvider).secrets.githubPat;
+    await ref.read(githubApiClientProvider).dispatchWorkflow(
           token: token,
           owner: settings.owner,
           repo: settings.repo,
@@ -237,9 +236,9 @@ class RepoExplorerController extends StateNotifier<RepoExplorerState> {
 }
 
 final repoExplorerControllerProvider =
-    StateNotifierProvider<RepoExplorerController, RepoExplorerState>((ref) {
-  return RepoExplorerController(ref);
-});
+    NotifierProvider<RepoExplorerController, RepoExplorerState>(
+  RepoExplorerController.new,
+);
 
 class RepoExplorerView extends ConsumerStatefulWidget {
   const RepoExplorerView({super.key});

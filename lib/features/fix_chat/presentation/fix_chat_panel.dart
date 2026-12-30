@@ -54,10 +54,9 @@ class FixChatState {
   }
 }
 
-class FixChatController extends StateNotifier<FixChatState> {
-  final Ref _ref;
-
-  FixChatController(this._ref) : super(const FixChatState());
+class FixChatController extends Notifier<FixChatState> {
+  @override
+  FixChatState build() => const FixChatState();
 
   void clearConversation() {
     state = const FixChatState();
@@ -82,10 +81,10 @@ class FixChatController extends StateNotifier<FixChatState> {
     );
 
     try {
-      final settingsState = _ref.read(settingsControllerProvider);
+      final settingsState = ref.read(settingsControllerProvider);
       final settings = settingsState.settings;
       final secrets = settingsState.secrets;
-      final repoState = _ref.read(repoExplorerControllerProvider);
+      final repoState = ref.read(repoExplorerControllerProvider);
 
       if (!settings.hasValidRepoTarget) {
         throw const AppException(
@@ -105,7 +104,7 @@ class FixChatController extends StateNotifier<FixChatState> {
         );
       }
 
-      final router = _ref.read(aiRouterServiceProvider);
+      final router = ref.read(aiRouterServiceProvider);
       final repoPaths =
           repoState.tree.where((e) => e.isFile).map((e) => e.path).toList();
 
@@ -137,7 +136,7 @@ class FixChatController extends StateNotifier<FixChatState> {
       );
 
       // Step B: scarica da GitHub solo i file target indicati.
-      final api = _ref.read(githubApiClientProvider);
+      final api = ref.read(githubApiClientProvider);
       final branch = repoState.selectedBranch.isNotEmpty
           ? repoState.selectedBranch
           : settings.branch;
@@ -205,7 +204,7 @@ class FixChatController extends StateNotifier<FixChatState> {
         latestResult: generation,
       );
 
-      _ref.read(onFixGeneratedProvider)?.call(generation);
+      ref.read(onFixGeneratedProvider)?.call(generation);
     } catch (e) {
       final appEx =
           ErrorMapper.fromAny(e, context: 'FixChatController.sendTask');
@@ -216,7 +215,7 @@ class FixChatController extends StateNotifier<FixChatState> {
         timestamp: DateTime.now(),
         errorCode: appEx.code,
         routeLogs:
-            _formatLogs(_ref.read(aiRouterServiceProvider).lastAttemptLogs),
+            _formatLogs(ref.read(aiRouterServiceProvider).lastAttemptLogs),
       );
 
       state = state.copyWith(
@@ -239,9 +238,9 @@ class FixChatController extends StateNotifier<FixChatState> {
 }
 
 final fixChatControllerProvider =
-    StateNotifierProvider<FixChatController, FixChatState>((ref) {
-  return FixChatController(ref);
-});
+    NotifierProvider<FixChatController, FixChatState>(
+  FixChatController.new,
+);
 
 class FixChatPanel extends ConsumerStatefulWidget {
   final VoidCallback? onOpenCommitReview;

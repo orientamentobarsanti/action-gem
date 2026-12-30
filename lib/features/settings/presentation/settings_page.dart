@@ -55,11 +55,13 @@ class SettingsState {
   }
 }
 
-class SettingsController extends StateNotifier<SettingsState> {
-  final SettingsRepository _repository;
+class SettingsController extends Notifier<SettingsState> {
+  SettingsRepository get _repository => ref.read(settingsRepositoryProvider);
 
-  SettingsController(this._repository) : super(const SettingsState()) {
-    load();
+  @override
+  SettingsState build() {
+    Future.microtask(() => load());
+    return const SettingsState();
   }
 
   Future<void> load({bool forceReload = false}) async {
@@ -128,10 +130,9 @@ class SettingsController extends StateNotifier<SettingsState> {
 }
 
 final settingsControllerProvider =
-    StateNotifierProvider<SettingsController, SettingsState>((ref) {
-  final repo = ref.watch(settingsRepositoryProvider);
-  return SettingsController(repo);
-});
+    NotifierProvider<SettingsController, SettingsState>(
+  SettingsController.new,
+);
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -319,8 +320,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ],
                           selected: <ThemeMode>{themeMode},
                           onSelectionChanged: (selection) {
-                            ref.read(themeModeProvider.notifier).state =
-                                selection.first;
+                            ref
+                                .read(themeModeProvider.notifier)
+                                .set(selection.first);
                           },
                         ),
                       ],
