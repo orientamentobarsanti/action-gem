@@ -7,10 +7,11 @@ App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout ad
 ## 🧭 Indice
 
 - [Panoramica e flusso operativo](#panoramica-e-flusso-operativo)
+- [Download Diretti (Ultima Versione)](#download-diretti)
 - [Funzionalità principali](#funzionalità-principali)
 - [Architettura e layout adattivo](#architettura-e-layout-adattivo)
 - [File descrittore: repo_map.json](#file-descrittore-repo_mapjson)
-- [Generazione automatica e sincronizzazione repo_map.json](#generazione-automatica-e-sincronizzazione-repo_mapjson)
+- [Sincronizza la Repo Map JSON](docs/sync-repo-map.md)
 - [Configurazione API key e reset totale](#configurazione-api-key-e-reset-totale)
 - [Routing AI, fallback e gestione errori](#routing-ai-fallback-e-gestione-errori)
 - [GitHub Actions e push atomico](#github-actions-e-push-atomico)
@@ -33,6 +34,25 @@ App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout ad
 [⬆️ Torna su](#indice)
 
 ---
+
+<a id="download-diretti"></a>
+
+## ⬇️ Download Diretti (Ultima Versione)
+
+- **Download diretto ultimo eseguibile Windows RELEASE:** [Scarica action_gem-windows-portable.zip](https://github.com/orientamentobarsanti/action-gem/releases/download/last/action_gem-windows-portable-v0.1.0+1.zip)
+
+
+Scansiona il QR Code dal tuo smartphone Android oppure utilizza il link diretto subito sotto:
+
+![QR Code Download action_gem.apk RELEASE](https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://github.com/orientamentobarsanti/action-gem/releases/download/last/action_gem-android-v0.1.0+1_.apk)
+
+- **Download diretto ultimo APK Android RELEASE:** [Scarica action_gem-android.apk](https://github.com/orientamentobarsanti/action-gem/releases/download/last/action_gem-android-v0.1.0+1_.apk)
+
+
+[⬆️ Torna all'indice](#indice)
+
+---
+
 
 <a id="funzionalità-principali"></a>
 
@@ -57,7 +77,10 @@ Il progetto adotta un'organizzazione feature-first con separazione pragmatica tr
 ```text
 .github/
 └── workflows/
-    └── release-and-sync.yml
+    └── build-release.yml
+    └── sync-repo-map.yml
+└── docs/
+    └── sync-repo-map.md   
 lib/
 ├── main.dart
 ├── app.dart
@@ -90,6 +113,7 @@ lib/
         ├── models/pending_change.dart
         └── presentation/commit_review_drawer.dart
 scripts/
+└── enrich_repo_map.py
 └── generate_repo_map.py
 test/
 ├── descriptor_parser_test.dart
@@ -128,33 +152,6 @@ Come inserirlo nel repo target e usarlo:
 3. Vai su Repo e premi Aggiorna: il chip mostrerà il numero di file mappati.
 4. In Fix Chat, il descrittore viene usato nella fase di discovery. Se manca o non è valido, l'app fa fallback sull'elenco dei percorsi dell'albero del repository.
 5. Mantienilo allineato quando aggiungi o rinomini file (puoi anche chiedere alla Fix Chat di aggiornare repo_map.json insieme alla fix).
-
-[⬆️ Torna su](#indice)
-
----
-
-<a id="generazione-automatica-e-sincronizzazione-repo_mapjson"></a>
-
-## 🔄 Generazione automatica e sincronizzazione repo_map.json
-
-Per evitare di aggiornare a mano la mappa del progetto a ogni modifica, Action Gem supporta una generazione incrementale in due fasi:
-
-1. Scanner locale deterministico (scripts/generate_repo_map.py):
-   - Scansiona la directory del progetto ignorando cartelle di build/cache/IDE e i file generati.
-   - Estrae i simboli principali (classi, enum, mixin, funzioni, export) con regex estendibili per linguaggio.
-   - Preserva role e features già presenti nel repo_map.json esistente (idempotente).
-   - Aggiorna l'elenco dei file e contrassegna con "Da descrivere:" solo i nuovi moduli.
-
-Comando locale:
-
-```bash
-python3 scripts/generate_repo_map.py --project action_gem
-```
-
-2. Sincronizzazione in CI con GitHub Actions (.github/workflows/release-and-sync.yml):
-   - Il job sync-repo-map gira dopo i build paralleli Windows e Android, rigenera repo_map.json e lo committa con [skip ci] + rebase/autostash solo se ci sono modifiche.
-   - Puoi avviare l'intero flusso anche da Action Gem -> Repo -> Actions tramite workflow_dispatch (impostando project_name e release_tag, default last).
-   - Arricchimento AI opzionale: in Fix Chat puoi chiedere di compilare solo le voci "Da descrivere:" senza rigenerare l'intero file.
 
 [⬆️ Torna su](#indice)
 
@@ -230,12 +227,10 @@ flutter build windows --release
 
 Comprimi in .zip la cartella build\windows\x64\runner\Release (contiene action_gem.exe e le DLL di runtime) per distribuirla senza installer.
 
-Pipeline CI/CD completa (.github/workflows/release-and-sync.yml):
+Pipeline CI/CD completa (.github/workflows/build-release.yml):
 - Job meta: estrae la versione da pubspec.yaml e risolve il tag di release (default: last).
 - Build paralleli: build-windows (ZIP portatile action_gem-windows-portable-v<ver>.zip con analyze e test) e build-android (APK action_gem-android-v<ver>.apk con analyze e test).
-- Job sync-repo-map: rigenera repo_map.json in modo incrementale, committa con [skip ci] e fa rebase/autostash + push sul branch.
 - Job publish-release: verifica con gh release view se la release esiste, elimina i precedenti asset .zip e .apk tramite gh release delete-asset <tag> <asset> --yes e pubblica i nuovi pacchetti sulla release last con softprops/action-gh-release@v2.
-- Prevenzione loop e concorrenza: concurrency group su github.ref, paths-ignore su repo_map.json e README.md, e [skip ci] sul commit del descrittore.
 
 [⬆️ Torna su](#indice)
 
@@ -253,3 +248,12 @@ Pipeline CI/CD completa (.github/workflows/release-and-sync.yml):
 - Firma APK per distribuzione esterna: configura la keystore in android/app/build.gradle.kts prima di eseguire flutter build apk --release.
 
 [⬆️ Torna su](#indice)
+
+---
+
+## <a id="todo"></a>✅ TO DO
+
+- [] Aggiungere icona app
+
+
+[⬆️ Torna all'indice](#indice)

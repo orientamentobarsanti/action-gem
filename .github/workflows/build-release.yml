@@ -1,4 +1,4 @@
-name: Build, Sync Map & Release (last)
+name: Build And Release (last)
 
 on:
   workflow_dispatch:
@@ -29,7 +29,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-and-sync-${{ github.ref }}
+  group: build-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
       release_tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Extract version from pubspec.yaml
         id: ver
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -94,7 +94,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -125,7 +125,7 @@ jobs:
           Write-Host "Creato: $zipPath"
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-portable
           path: artifacts/action_gem-windows-portable-v*.zip
@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -173,47 +173,11 @@ jobs:
           ls -lh artifacts/
 
       - name: Upload Android artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: artifacts/action_gem-android-v*.apk
           if-no-files-found: error
-
-  sync-repo-map:
-    name: Sync repo_map.json
-    needs:
-      - meta
-      - test
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Run incremental generator
-        run: |
-          PROJECT_NAME="${{ github.event.repository.name }}"
-          python3 scripts/generate_repo_map.py --project "$PROJECT_NAME"
-
-      - name: Commit & push repo_map.json if changed
-        run: |
-          if ! git diff --quiet repo_map.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add repo_map.json
-            git commit -m "chore: sync repo_map.json (v${{ needs.meta.outputs.version }}) [skip ci]"
-            git pull --rebase --autostash origin "${{ github.ref_name }}"
-            git push origin "${{ github.ref_name }}"
-          else
-            echo "Nessuna modifica in repo_map.json"
-          fi
 
   publish-release:
     name: Publish artifacts to GitHub Release (last)
@@ -228,14 +192,14 @@ jobs:
     steps:
       - name: Download Windows artifact (if built)
         if: needs.build-windows.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-portable
           path: release_assets
 
       - name: Download Android artifact (if built)
         if: needs.build-android.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: android-apk
           path: release_assets
@@ -293,7 +257,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Update 'last' GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.meta.outputs.release_tag }}
           name: Action Gem (${{ needs.meta.outputs.release_tag }}) — v${{ needs.meta.outputs.version }}
