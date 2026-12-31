@@ -14,6 +14,7 @@ App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout ad
 - [Sincronizza la Repo Map JSON](docs/sync-repo-map.md)
 - [Configurazione API key e reset totale](#configurazione-api-key-e-reset-totale)
 - [Routing AI, fallback e gestione errori](#routing-ai-fallback-e-gestione-errori)
+- [Editor, bozze locali e commit singolo](#editor-bozze-commit)
 - [GitHub Actions e push atomico](#github-actions-e-push-atomico)
 - [Test, build, release e pacchettizzazione](#test-build-release-e-pacchettizzazione)
 - [Risoluzione problemi comuni](#risoluzione-problemi-comuni)
@@ -184,6 +185,20 @@ AiRouterService costruisce una catena ordinata a partire da provider e modello p
 
 - Quando "Fallback automatico su quota/token esauriti" è attivo, su 429, quota esaurita, MAX_TOKENS, superamento della finestra di contesto stimata o errori di parsing JSON l'app passa al modello/provider successivo disponibile e registra l'esito nei log di routing in chat.
 - Errori come MISSING_GITHUB_PAT, MISSING_AI_KEYS, REPO_NOT_CONFIGURED, CONFLICT_OR_UNPROCESSABLE e ALL_AI_ROUTES_FAILED espongono code, userMessage e suggerimento operativo.
+
+[⬆️ Torna su](#indice)
+
+---
+
+<a id="editor-bozze-commit"></a>
+
+## ✏️ Editor, bozze locali e commit singolo
+
+- **Editor integrato stile GitHub**: leggi e modifica i file del repository con **copia totale o parziale**, **incolla totale o alla selezione** e **download/esportazione** del contenuto.
+- **Creazione file e cartelle**: crea nuovi file manualmente indicando il percorso desiderato (con creazione implicita delle cartelle al momento del commit) e gestiscili nello stesso editor.
+- **Conferma e push atomico**: conferma le bozze in coda (`NEW` / `MOD`) e invia tutto con **un singolo commit/push** sul branch selezionato.
+- **Controllo automatico del kit**: rileva se mancano `scripts/generate_repo_map.py`, `scripts/enrich_repo_map.py`, `.github/workflows/sync-repo-map.yml` o `docs/sync-repo-map.md`.
+- **Inserimento da template esterni**: carica i template da `assets/templates/sync_repo_map/` (configurati in `pubspec.yaml`), aggiunge in coda anche l'aggiornamento del `README.md` e include tutto nell'unico commit finale.
 
 [⬆️ Torna su](#indice)
 

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:action_gem/app.dart';
 import 'package:action_gem/core/errors/app_exception.dart';
 import 'package:action_gem/core/errors/error_mapper.dart';
+import 'package:action_gem/shared/widgets/error_banner.dart';
 
 import '../data/settings_repository.dart';
 import '../models/app_settings.dart';
@@ -62,6 +63,14 @@ class SettingsController extends Notifier<SettingsState> {
   SettingsState build() {
     Future.microtask(() => load());
     return const SettingsState();
+  }
+
+  void clearError() {
+    state = state.copyWith(clearError: true);
+  }
+
+  void clearStatus() {
+    state = state.copyWith(clearStatus: true);
   }
 
   Future<void> load({bool forceReload = false}) async {
@@ -253,6 +262,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(settingsControllerProvider);
+    final controller = ref.read(settingsControllerProvider.notifier);
     final themeMode = ref.watch(themeModeProvider);
 
     if (!state.isLoading && !_hydratedFromState) {
@@ -277,10 +287,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (state.error != null) ...[
-                  _FeedbackBanner(
-                    isError: true,
-                    title: 'Errore (${state.error!.code})',
-                    message: state.error!.userMessage,
+                  ErrorBanner(
+                    error: state.error!,
+                    onRetry: isBusy ? null : () => controller.load(forceReload: true),
+                    onDismiss: controller.clearError,
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -289,6 +299,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     isError: false,
                     title: 'Stato',
                     message: state.statusMessage!,
+                    onDismiss: controller.clearStatus,
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -611,11 +622,13 @@ class _FeedbackBanner extends StatelessWidget {
   final bool isError;
   final String title;
   final String message;
+  final VoidCallback? onDismiss;
 
   const _FeedbackBanner({
     required this.isError,
     required this.title,
     required this.message,
+    this.onDismiss,
   });
 
   @override
@@ -648,6 +661,12 @@ class _FeedbackBanner extends StatelessWidget {
                 ],
               ),
             ),
+            if (onDismiss != null)
+              IconButton(
+                onPressed: onDismiss,
+                icon: Icon(Icons.close, size: 18, color: fg),
+                tooltip: 'Chiudi',
+              ),
           ],
         ),
       ),
