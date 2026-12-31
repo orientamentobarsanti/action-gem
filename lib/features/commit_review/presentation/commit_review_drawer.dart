@@ -8,8 +8,8 @@ import 'package:action_gem/features/fix_chat/presentation/fix_chat_panel.dart';
 import 'package:action_gem/features/github_repo/data/github_api_client.dart';
 import 'package:action_gem/features/github_repo/presentation/repo_explorer_view.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
-import 'package:action_gem/shared/widgets/code_preview.dart';
 import 'package:action_gem/shared/widgets/error_banner.dart';
+import 'package:action_gem/shared/widgets/repo_file_editor.dart';
 
 import '../models/pending_change.dart';
 
@@ -18,6 +18,7 @@ class CommitReviewState {
   final String summary;
   final String modelUsed;
   final List<PendingChange> changes;
+  final Set<String> confirmedPaths;
   final int activePreviewIndex;
   final bool isPushing;
   final CommitPushResult? lastPushResult;
@@ -28,13 +29,22 @@ class CommitReviewState {
     this.summary = '',
     this.modelUsed = '',
     this.changes = const [],
+    this.confirmedPaths = const {},
     this.activePreviewIndex = 0,
     this.isPushing = false,
     this.lastPushResult,
     this.error,
   });
 
+  bool isConfirmed(String path) => confirmedPaths.contains(path);
+
+  List<PendingChange> get readyToPushChanges => changes
+      .where((c) => c.selected && confirmedPaths.contains(c.path))
+      .toList();
+
   int get selectedCount => changes.where((c) => c.selected).length;
+
+  int get readyToPushCount => readyToPushChanges.length;
 
   PendingChange? get activeChange {
     if (changes.isEmpty) return null;
@@ -47,6 +57,7 @@ class CommitReviewState {
     String? summary,
     String? modelUsed,
     List<PendingChange>? changes,
+    Set<String>? confirmedPaths,
     int? activePreviewIndex,
     bool? isPushing,
     CommitPushResult? lastPushResult,
@@ -59,6 +70,7 @@ class CommitReviewState {
       summary: summary ?? this.summary,
       modelUsed: modelUsed ?? this.modelUsed,
       changes: changes ?? this.changes,
+      confirmedPaths: confirmedPaths ?? this.confirmedPaths,
       activePreviewIndex: activePreviewIndex ?? this.activePreviewIndex,
       isPushing: isPushing ?? this.isPushing,
       lastPushResult:
@@ -75,7 +87,7 @@ AiFixGenerationResult? _extractLatestResult(Object? state) {
     final candidate = dyn.latestResult;
     if (candidate is AiFixGenerationResult) return candidate;
   } catch (_) {
-    // Se lo stato non espone ancora latestResult durante la migrazione
+    // Stato non ancora migrato con latestResult
   }
   return null;
 }
@@ -120,6 +132,7 @@ class CommitReviewController extends Notifier<CommitReviewState> {
       summary: result.summary,
       modelUsed: result.modelUsed,
       changes: mapped,
+      confirmedPaths: const {},
       activePreviewIndex: 0,
     );
   }
@@ -147,6 +160,22 @@ class CommitReviewController extends Notifier<CommitReviewState> {
     state = state.copyWith(changes: updated, clearError: true);
   }
 
+  void confirmChangeAt(int index, String editedContent) {
+    if (index < 0 || index >= state.changes.length) return;
+    final target = state.changes[index];
+    final updated = [...state.changes];
+    updated[index] = target.copyWith(
+      content: editedContent,
+      selected: true,
+    );
+    final nextConfirmed = <String>{...state.confirmedPaths, target.path};
+    state = state.copyWith(
+      changes: updated,
+      confirmedPaths: nextConfirmed,
+      clearError: true,
+    );
+  }
+
   void clearQueue() {
     state = const CommitReviewState();
   }
@@ -158,7 +187,22 @@ class CommitReviewController extends Notifier<CommitReviewState> {
         error: const AppException(
           category: AppErrorCategory.validation,
           code: 'NO_FILES_SELECTED',
-          userMessage: 'Seleziona almeno un file da includere nel commit.',
+          userMessage: 'Seleziona almeno un file da includere in Commit AI Fix.',
+        ),
+      );
+      return;
+    }
+
+    final unconfirmedSelected =
+        selected.where((c) => !state.isConfirmed(c.path)).toList();
+    if (unconfirmedSelected.isNotEmpty) {
+      state = state.copyWith(
+        error: AppException(
+          category: AppErrorCategory.validation,
+          code: 'UNCONFIRMED_AI_CHANGES',
+          userMessage:
+              'Conferma nell\'editor tutti i file AI selezionati prima del push '
+              '(${unconfirmedSelected.length} in attesa).',
         ),
       );
       return;
@@ -214,8 +258,17 @@ class CommitReviewController extends Notifier<CommitReviewState> {
             fileContentsByPath: filesMap,
           );
 
+      final pushedPaths = filesMap.keys.toSet();
+      final remainingChanges =
+          state.changes.where((c) => !pushedPaths.contains(c.path)).toList();
+      final remainingConfirmed =
+          state.confirmedPaths.difference(pushedPaths);
+
       state = state.copyWith(
         isPushing: false,
+        changes: remainingChanges,
+        confirmedPaths: remainingConfirmed,
+        activePreviewIndex: 0,
         lastPushResult: result,
       );
 
@@ -284,19 +337,41 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
     final dropdownValue = currentBranch.isEmpty ? null : currentBranch;
 
     final active = state.activeChange;
+    final activeIndex = state.changes.isEmpty
+        ? 0
+        : state.activePreviewIndex.clamp(0, state.changes.length - 1);
     final isWide = MediaQuery.sizeOf(context).width >= 960 && !widget.isDrawer;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.all(14),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+          child: Row(
             children: [
-              SizedBox(
+              const Icon(Icons.auto_fix_high, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Commit AI Fix',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Chip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  'Confermati: ${state.readyToPushCount}/${state.selectedCount}',
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final branchField = SizedBox(
                 width: 210,
                 child: DropdownButtonFormField<String>(
                   key: ValueKey<String?>(dropdownValue),
@@ -311,20 +386,20 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                       .toList(),
                   onChanged: (val) => setState(() => _branchOverride = val),
                 ),
-              ),
-              Expanded(
-                child: TextField(
-                  controller: _messageController,
-                  onChanged: controller.setCommitMessage,
-                  decoration: const InputDecoration(
-                    labelText: 'Messaggio di commit',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
+              );
+
+              final messageField = TextField(
+                controller: _messageController,
+                onChanged: controller.setCommitMessage,
+                decoration: const InputDecoration(
+                  labelText: 'Messaggio di commit',
+                  isDense: true,
+                  border: OutlineInputBorder(),
                 ),
-              ),
-              FilledButton.icon(
-                onPressed: state.isPushing || state.selectedCount == 0
+              );
+
+              final pushButton = FilledButton.icon(
+                onPressed: state.isPushing || state.readyToPushCount == 0
                     ? null
                     : () =>
                         controller.pushSelected(branchOverride: currentBranch),
@@ -335,15 +410,51 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.cloud_upload_outlined),
-                label: Text('Commit & Push (${state.selectedCount})'),
-              ),
-              if (state.changes.isNotEmpty)
-                IconButton(
-                  tooltip: 'Svuota coda',
-                  onPressed: state.isPushing ? null : controller.clearQueue,
-                  icon: const Icon(Icons.clear_all),
-                ),
-            ],
+                label: Text('Commit & Push (${state.readyToPushCount})'),
+              );
+
+              final clearButton = state.changes.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Svuota coda AI Fix',
+                      onPressed: state.isPushing ? null : controller.clearQueue,
+                      icon: const Icon(Icons.clear_all),
+                    );
+
+              if (constraints.maxWidth < 720) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        branchField,
+                        pushButton,
+                        if (clearButton != null) clearButton,
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    messageField,
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  branchField,
+                  const SizedBox(width: 10),
+                  Expanded(child: messageField),
+                  const SizedBox(width: 10),
+                  pushButton,
+                  if (clearButton != null) ...[
+                    const SizedBox(width: 6),
+                    clearButton,
+                  ],
+                ],
+              );
+            },
           ),
         ),
         if (state.error != null)
@@ -369,7 +480,7 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                   color: theme.colorScheme.onPrimaryContainer,
                 ),
                 title: Text(
-                  'Push completato su ${state.lastPushResult!.branch} '
+                  'Push AI Fix completato su ${state.lastPushResult!.branch} '
                   '(${state.lastPushResult!.filesCount} file)',
                 ),
                 subtitle: Text(
@@ -385,8 +496,8 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                   child: Padding(
                     padding: EdgeInsets.all(24),
                     child: Text(
-                      'Nessuna modifica in coda.\n'
-                      'Genera una fix in Fix Chat per visualizzare file modificati e nuovi file.',
+                      'Nessun file in Commit AI Fix.\n'
+                      'Genera una fix in Fix Chat per modificarla e confermarla qui.',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -403,7 +514,26 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                           ),
                         ),
                         const VerticalDivider(width: 1),
-                        Expanded(child: _ChangePreview(change: active)),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: _ChangeEditorPreview(
+                              change: active,
+                              isConfirmed: active != null &&
+                                  state.isConfirmed(active.path),
+                              onConfirm: (content) {
+                                controller.confirmChangeAt(activeIndex, content);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'AI Fix confermato: ${active!.path}',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                       ],
                     )
                   : Column(
@@ -417,7 +547,26 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                           ),
                         ),
                         const Divider(height: 1),
-                        Expanded(child: _ChangePreview(change: active)),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: _ChangeEditorPreview(
+                              change: active,
+                              isConfirmed: active != null &&
+                                  state.isConfirmed(active.path),
+                              onConfirm: (content) {
+                                controller.confirmChangeAt(activeIndex, content);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'AI Fix confermato: ${active!.path}',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                       ],
                     ),
         ),
@@ -427,7 +576,7 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
     if (!widget.isDrawer) return body;
 
     return Drawer(
-      width: 520,
+      width: 560,
       child: SafeArea(child: body),
     );
   }
@@ -452,6 +601,7 @@ class _ChangesList extends StatelessWidget {
       itemBuilder: (context, index) {
         final item = state.changes[index];
         final isNew = item.isNewFile;
+        final confirmed = state.isConfirmed(item.path);
         return CheckboxListTile(
           value: item.selected,
           selected: index == state.activePreviewIndex,
@@ -470,49 +620,81 @@ class _ChangesList extends StatelessWidget {
             onTap: () => onSelect(index),
             child: Text(item.path, overflow: TextOverflow.ellipsis),
           ),
-          subtitle: item.reason.isEmpty
-              ? null
-              : Text(item.reason, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            confirmed
+                ? 'Confermato • ${item.reason.isEmpty ? "Pronto per push" : item.reason}'
+                : 'Da confermare nell\'editor',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: confirmed
+                  ? const Color(0xFF1B7F4B)
+                  : theme.colorScheme.tertiary,
+              fontWeight: confirmed ? FontWeight.w600 : FontWeight.normal,
+            ),
+          ),
         );
       },
     );
   }
 }
 
-class _ChangePreview extends StatelessWidget {
+class _ChangeEditorPreview extends StatelessWidget {
   final PendingChange? change;
+  final bool isConfirmed;
+  final ValueChanged<String> onConfirm;
 
-  const _ChangePreview({required this.change});
+  const _ChangeEditorPreview({
+    required this.change,
+    required this.isConfirmed,
+    required this.onConfirm,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (change == null) {
-      return const Center(child: Text('Seleziona un file per l\'anteprima.'));
+    final current = change;
+    if (current == null) {
+      return const Center(
+        child: Text('Seleziona un file per aprirlo nell\'editor.'),
+      );
     }
 
-    final previewHeight = (MediaQuery.sizeOf(context).height - 320)
-        .clamp(200.0, 900.0);
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (change!.reason.isNotEmpty) ...[
-            Text(
-              change!.reason,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-          ],
-          CodePreview(
-            title: change!.path,
-            badge: change!.isNewFile ? 'NEW' : 'MOD',
-            content: change!.content,
-            maxHeight: previewHeight,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              Chip(
+                label: Text(
+                  isConfirmed ? 'CONFERMATO AI FIX' : 'BOZZA AI DA CONFERMARE',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (current.reason.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    current.reason,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
-      ),
+        ),
+        Expanded(
+          child: RepoFileEditor(
+            path: current.path,
+            initialContent: current.content,
+            isNewFile: current.isNewFile,
+            onConfirmDraft: onConfirm,
+          ),
+        ),
+      ],
     );
   }
 }
