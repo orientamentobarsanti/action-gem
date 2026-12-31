@@ -258,6 +258,8 @@ Pipeline CI/CD completa (.github/workflows/build-release.yml):
 ## <a id="todo"></a>✅ TO DO
 
 - [x] Aggiungere icona app
+- [x] Riduzione peso apk
+- [x] Cambio nome visualizzato app e modelli gemini predefiniti
 
 
 [⬆️ Torna all'indice](#indice)

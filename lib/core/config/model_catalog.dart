@@ -24,14 +24,14 @@ class ModelCatalog {
   static const List<ModelRouteSpec> defaultChain = [
     ModelRouteSpec(
       provider: AiProviderKind.gemini,
-      modelId: 'gemini-2.5-flash',
+      modelId: 'gemini-3.5-flash-lite',
       maxContextTokens: 1000000,
       priority: 1,
       note: 'Veloce, contesto ampio, ottimo per mapping descrittore.',
     ),
     ModelRouteSpec(
       provider: AiProviderKind.gemini,
-      modelId: 'gemini-2.5-pro',
+      modelId: 'gemini-3.6-flash',
       maxContextTokens: 1000000,
       priority: 2,
       note: 'Ragionamento profondo su fix multi-file.',
@@ -60,7 +60,7 @@ class ModelCatalog {
     final cleanModel = preferredModel.trim();
     final primary = ModelRouteSpec(
       provider: preferredProvider,
-      modelId: cleanModel.isEmpty ? 'gemini-2.5-flash' : cleanModel,
+      modelId: cleanModel.isEmpty ? 'gemini-3.5-flash-lite' : cleanModel,
       maxContextTokens:
           preferredProvider == AiProviderKind.gemini ? 1000000 : 128000,
       priority: 0,

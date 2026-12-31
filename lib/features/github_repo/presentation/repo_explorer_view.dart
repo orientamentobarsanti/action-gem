@@ -6,6 +6,8 @@ import 'package:action_gem/core/errors/app_exception.dart';
 import 'package:action_gem/core/errors/error_mapper.dart';
 import 'package:action_gem/core/storage/secure_secrets_store.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
+import 'package:action_gem/shared/widgets/code_preview.dart';
+import 'package:action_gem/shared/widgets/error_banner.dart';
 
 import '../data/descriptor_parser.dart';
 import '../data/github_api_client.dart';
@@ -80,6 +82,10 @@ class RepoExplorerState {
 class RepoExplorerController extends Notifier<RepoExplorerState> {
   @override
   RepoExplorerState build() => const RepoExplorerState();
+
+  void clearError() {
+    state = state.copyWith(clearError: true);
+  }
 
   Future<void> refreshRepo({String? branchOverride}) async {
     final settingsState = ref.read(settingsControllerProvider);
@@ -177,8 +183,10 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        error: ErrorMapper.fromAny(e,
-            context: 'RepoExplorerController.refreshRepo'),
+        error: ErrorMapper.fromAny(
+          e,
+          context: 'RepoExplorerController.refreshRepo',
+        ),
       );
     }
   }
@@ -282,7 +290,6 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
   Widget build(BuildContext context) {
     final state = ref.watch(repoExplorerControllerProvider);
     final controller = ref.read(repoExplorerControllerProvider.notifier);
-    final theme = Theme.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 1000;
 
     final dropdownValue =
@@ -369,16 +376,11 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
         ),
         if (state.error != null)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Material(
-              color: theme.colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(10),
-              child: ListTile(
-                leading: Icon(Icons.error_outline,
-                    color: theme.colorScheme.onErrorContainer),
-                title: Text(state.error!.code),
-                subtitle: Text(state.error!.userMessage),
-              ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: ErrorBanner(
+              error: state.error!,
+              onRetry: state.isLoading ? null : () => controller.refreshRepo(),
+              onDismiss: controller.clearError,
             ),
           ),
         const Divider(height: 1),
@@ -530,27 +532,25 @@ class _FilePreviewPanel extends StatelessWidget {
       return const Center(child: Text('Seleziona un file per visualizzarlo.'));
     }
 
-    return Padding(
+    final previewHeight = (MediaQuery.sizeOf(context).height - 260)
+        .clamp(220.0, 900.0);
+
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(path!, style: Theme.of(context).textTheme.titleMedium),
           if (descriptorMapping != null) ...[
-            const SizedBox(height: 6),
             Text(
               'Ruolo: ${descriptorMapping!.role}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
           ],
-          const Divider(),
-          Expanded(
-            child: SingleChildScrollView(
-              child: SelectableText(
-                content ?? '',
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              ),
-            ),
+          CodePreview(
+            title: path!,
+            content: content ?? '',
+            maxHeight: previewHeight,
           ),
         ],
       ),

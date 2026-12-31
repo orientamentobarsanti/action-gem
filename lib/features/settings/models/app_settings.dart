@@ -42,7 +42,7 @@ class AppSettings {
     this.branch = 'main',
     this.descriptorPath = 'repo_map.json',
     this.preferredProvider = AiProviderKind.gemini,
-    this.preferredModel = 'gemini-2.5-flash',
+    this.preferredModel = 'gemini-3.5-flash',
     this.autoFallbackOnQuota = true,
   });
 
@@ -99,7 +99,7 @@ class AppSettings {
       branch: json['branch'] as String? ?? 'main',
       descriptorPath: json['descriptorPath'] as String? ?? 'repo_map.json',
       preferredProvider: provider,
-      preferredModel: json['preferredModel'] as String? ?? 'gemini-2.5-flash',
+      preferredModel: json['preferredModel'] as String? ?? 'gemini-3.5-flash-lite',
       autoFallbackOnQuota: json['autoFallbackOnQuota'] as bool? ?? true,
     );
   }

@@ -8,6 +8,8 @@ import 'package:action_gem/features/fix_chat/presentation/fix_chat_panel.dart';
 import 'package:action_gem/features/github_repo/data/github_api_client.dart';
 import 'package:action_gem/features/github_repo/presentation/repo_explorer_view.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
+import 'package:action_gem/shared/widgets/code_preview.dart';
+import 'package:action_gem/shared/widgets/error_banner.dart';
 
 import '../models/pending_change.dart';
 
@@ -124,6 +126,10 @@ class CommitReviewController extends Notifier<CommitReviewState> {
 
   void loadFromAiResult(AiFixGenerationResult result) {
     state = _stateFromAiResult(result);
+  }
+
+  void clearError() {
+    state = state.copyWith(clearError: true);
   }
 
   void setCommitMessage(String message) {
@@ -343,17 +349,12 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
         if (state.error != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Material(
-              color: theme.colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(10),
-              child: ListTile(
-                leading: Icon(
-                  Icons.error_outline,
-                  color: theme.colorScheme.onErrorContainer,
-                ),
-                title: Text('Errore ${state.error!.code}'),
-                subtitle: Text(state.error!.userMessage),
-              ),
+            child: ErrorBanner(
+              error: state.error!,
+              onRetry: state.isPushing
+                  ? null
+                  : () => controller.pushSelected(branchOverride: currentBranch),
+              onDismiss: controller.clearError,
             ),
           ),
         if (state.lastPushResult != null)
@@ -488,44 +489,30 @@ class _ChangePreview extends StatelessWidget {
     if (change == null) {
       return const Center(child: Text('Seleziona un file per l\'anteprima.'));
     }
-    return Padding(
+
+    final previewHeight = (MediaQuery.sizeOf(context).height - 320)
+        .clamp(200.0, 900.0);
+
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  change!.path,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              Chip(
-                label: Text(change!.isNewFile ? 'Nuovo file' : 'Modificato'),
-              ),
-            ],
-          ),
           if (change!.reason.isNotEmpty) ...[
-            const SizedBox(height: 6),
             Text(
               change!.reason,
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
           ],
-          const Divider(),
-          Expanded(
-            child: SingleChildScrollView(
-              child: SelectableText(
-                change!.content,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              ),
-            ),
+          CodePreview(
+            title: change!.path,
+            badge: change!.isNewFile ? 'NEW' : 'MOD',
+            content: change!.content,
+            maxHeight: previewHeight,
           ),
         ],
       ),
     );
   }
 }
-
-

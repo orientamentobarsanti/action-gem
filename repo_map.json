@@ -14,12 +14,12 @@
       "exports": []
     },
     "analysis_options.yaml": {
-      "role": "Da descrivere: analysis_options.yaml",
+      "role": "Analizzatore yml del Dart code",
       "features": [],
       "exports": []
     },
     "android/app/src/main/kotlin/com/example/action_gem/MainActivity.kt": {
-      "role": "Da descrivere: MainActivity.kt",
+      "role": "MainActivity dell'app android",
       "features": [],
       "exports": [
         "MainActivity"
@@ -294,8 +294,8 @@
         "SettingsPage"
       ]
     },
-    "lib/features/shared/widgets/code_preview.dart": {
-      "role": "Da descrivere: code_preview.dart",
+    "lib/shared/widgets/code_preview.dart": {
+      "role": "Schermata di visualizzazione del codice da committare",
       "features": [
         "widgets"
       ],
@@ -303,8 +303,8 @@
         "CodePreview"
       ]
     },
-    "lib/features/shared/widgets/error_banner.dart": {
-      "role": "Da descrivere: error_banner.dart",
+    "lib/shared/widgets/error_banner.dart": {
+      "role": "Banner di errore tipizzato con azioni",
       "features": [
         "widgets"
       ],

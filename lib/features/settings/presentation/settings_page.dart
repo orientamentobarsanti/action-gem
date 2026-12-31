@@ -346,7 +346,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 controller: _ownerController,
                                 decoration: const InputDecoration(
                                   labelText: 'Owner / Org',
-                                  hintText: 'es. octocat',
+                                  hintText: 'orientamentobarsanti',
                                   border: OutlineInputBorder(),
                                 ),
                                 validator: (v) {
@@ -363,7 +363,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 controller: _repoController,
                                 decoration: const InputDecoration(
                                   labelText: 'Repository',
-                                  hintText: 'es. action_gem',
+                                  hintText: 'incubator-action-gem',
                                   border: OutlineInputBorder(),
                                 ),
                                 validator: (v) {
@@ -514,7 +514,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 controller: _modelController,
                                 decoration: const InputDecoration(
                                   labelText: 'Modello preferito',
-                                  hintText: 'gemini-2.5-flash',
+                                  hintText: 'gemini-3.5-flash',
                                   border: OutlineInputBorder(),
                                 ),
                               ),

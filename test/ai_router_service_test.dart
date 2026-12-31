@@ -56,7 +56,7 @@ void main() {
 
     final settings = AppSettings.defaults().copyWith(
       preferredProvider: AiProviderKind.gemini,
-      preferredModel: 'gemini-2.5-flash',
+      preferredModel: 'gemini-3.5-flash-lite',
       autoFallbackOnQuota: true,
     );
 
