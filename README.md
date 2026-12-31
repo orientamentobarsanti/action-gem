@@ -1,4 +1,4 @@
-# 💎 Action Gem — README
+# 💎 Action Gem
 
 App multipiattaforma in Flutter (Windows .exe portatile + Android) con layout adattivo per orchestrare repository GitHub senza clonarlo, lanciare GitHub Actions via workflow_dispatch, generare fix con AI tramite file descrittore e pushare modifiche (inclusi nuovi file) con commit atomico Git Data API.
 
