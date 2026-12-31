@@ -92,13 +92,27 @@ AiFixGenerationResult? _extractLatestResult(Object? state) {
   return null;
 }
 
+int _extractRevision(Object? state) {
+  if (state == null) return 0;
+  try {
+    final dynamic dyn = state;
+    final candidate = dyn.generationRevision;
+    if (candidate is int) return candidate;
+  } catch (_) {
+    // Stato non ancora migrato con generationRevision
+  }
+  return 0;
+}
+
 class CommitReviewController extends Notifier<CommitReviewState> {
   @override
   CommitReviewState build() {
     ref.listen<Object?>(fixChatControllerProvider, (prev, next) {
       final res = _extractLatestResult(next);
       final prevRes = _extractLatestResult(prev);
-      if (res != null && res != prevRes) {
+      final rev = _extractRevision(next);
+      final prevRev = _extractRevision(prev);
+      if (res != null && (res != prevRes || rev != prevRev)) {
         loadFromAiResult(res);
       }
     });
@@ -138,7 +152,63 @@ class CommitReviewController extends Notifier<CommitReviewState> {
   }
 
   void loadFromAiResult(AiFixGenerationResult result) {
-    state = _stateFromAiResult(result);
+    if (state.changes.isEmpty) {
+      state = _stateFromAiResult(result);
+      return;
+    }
+
+    final mergedByPath = <String, PendingChange>{
+      for (final existing in state.changes) existing.path: existing,
+    };
+    final updatedPaths = <String>{};
+
+    for (final c in result.changes) {
+      final previous = mergedByPath[c.path];
+      final nextType = c.action == AiChangeAction.create
+          ? PendingChangeType.create
+          : PendingChangeType.modify;
+      mergedByPath[c.path] = PendingChange(
+        path: c.path,
+        type: previous?.type == PendingChangeType.create &&
+                c.action == AiChangeAction.modify
+            ? PendingChangeType.create
+            : nextType,
+        content: c.content,
+        reason: c.reason.isNotEmpty ? c.reason : (previous?.reason ?? ''),
+        selected: previous?.selected ?? true,
+      );
+      updatedPaths.add(c.path);
+    }
+
+    final mergedList = mergedByPath.values.toList();
+    final nextConfirmed = state.confirmedPaths.difference(updatedPaths);
+
+    int nextActiveIndex = state.activePreviewIndex;
+    if (result.changes.isNotEmpty) {
+      final firstUpdatedPath = result.changes.first.path;
+      final foundIdx =
+          mergedList.indexWhere((item) => item.path == firstUpdatedPath);
+      if (foundIdx != -1) {
+        nextActiveIndex = foundIdx;
+      }
+    } else if (mergedList.isEmpty) {
+      nextActiveIndex = 0;
+    } else {
+      nextActiveIndex = nextActiveIndex.clamp(0, mergedList.length - 1);
+    }
+
+    state = state.copyWith(
+      commitMessage: result.commitMessage.trim().isNotEmpty
+          ? result.commitMessage
+          : state.commitMessage,
+      summary: result.summary.trim().isNotEmpty ? result.summary : state.summary,
+      modelUsed:
+          result.modelUsed.trim().isNotEmpty ? result.modelUsed : state.modelUsed,
+      changes: mergedList,
+      confirmedPaths: nextConfirmed,
+      activePreviewIndex: nextActiveIndex,
+      clearError: true,
+    );
   }
 
   void clearError() {

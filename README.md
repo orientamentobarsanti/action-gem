@@ -285,7 +285,7 @@ Pipeline CI/CD completa (.github/workflows/build-release.yml):
 ## <a id="todo"></a>✅ TO DO
 
 - [ ] Menu sandbox per vedere progetti web
-- [ ] Iterazione su file chiesti a chat IA
+- [x] Più iterazioni su file chiesti a chat IA
 - [x] Aggiungere icona app
 - [x] Riduzione peso apk
 - [x] Cambio nome visualizzato app e modelli gemini predefiniti

@@ -5,6 +5,7 @@ import 'package:action_gem/core/errors/app_exception.dart';
 import 'package:action_gem/core/errors/error_mapper.dart';
 import 'package:action_gem/features/ai_orchestrator/data/ai_router_service.dart';
 import 'package:action_gem/features/ai_orchestrator/models/ai_fix_plan.dart';
+import 'package:action_gem/features/commit_review/presentation/commit_review_drawer.dart';
 import 'package:action_gem/features/github_repo/presentation/repo_explorer_view.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
 
@@ -22,12 +23,14 @@ class FixChatState {
   final FixPhase phase;
   final List<ChatMessage> messages;
   final AiFixGenerationResult? latestResult;
+  final int generationRevision;
   final AppException? error;
 
   const FixChatState({
     this.phase = FixPhase.idle,
     this.messages = const [],
     this.latestResult,
+    this.generationRevision = 0,
     this.error,
   });
 
@@ -41,6 +44,7 @@ class FixChatState {
     List<ChatMessage>? messages,
     AiFixGenerationResult? latestResult,
     bool clearLatestResult = false,
+    int? generationRevision,
     AppException? error,
     bool clearError = false,
   }) {
@@ -49,6 +53,7 @@ class FixChatState {
       messages: messages ?? this.messages,
       latestResult:
           clearLatestResult ? null : (latestResult ?? this.latestResult),
+      generationRevision: generationRevision ?? this.generationRevision,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -85,6 +90,7 @@ class FixChatController extends Notifier<FixChatState> {
       final settings = settingsState.settings;
       final secrets = settingsState.secrets;
       final repoState = ref.read(repoExplorerControllerProvider);
+      final reviewState = ref.read(commitReviewControllerProvider);
 
       if (!settings.hasValidRepoTarget) {
         throw const AppException(
@@ -135,7 +141,10 @@ class FixChatController extends Notifier<FixChatState> {
         messages: [...state.messages, planMsg],
       );
 
-      // Step B: scarica da GitHub solo i file target indicati.
+      // Step B: usa prima eventuali bozze già in CommitReviewState, poi GitHub.
+      final pendingByPath = <String, String>{
+        for (final c in reviewState.changes) c.path: c.content,
+      };
       final api = ref.read(githubApiClientProvider);
       final branch = repoState.selectedBranch.isNotEmpty
           ? repoState.selectedBranch
@@ -145,6 +154,10 @@ class FixChatController extends Notifier<FixChatState> {
       final missingFiles = <String>[];
 
       for (final filePath in plan.targetFiles) {
+        if (pendingByPath.containsKey(filePath)) {
+          fetchedContents[filePath] = pendingByPath[filePath]!;
+          continue;
+        }
         try {
           final content = await api.getFileContent(
             token: secrets.githubPat,
@@ -202,6 +215,7 @@ class FixChatController extends Notifier<FixChatState> {
         phase: FixPhase.completed,
         messages: [...state.messages, assistantMsg],
         latestResult: generation,
+        generationRevision: state.generationRevision + 1,
       );
 
       ref.read(onFixGeneratedProvider)?.call(generation);
