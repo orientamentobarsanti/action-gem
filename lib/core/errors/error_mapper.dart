@@ -151,7 +151,21 @@ class ErrorMapper {
       case DioExceptionType.badResponse:
         final statusCode = error.response?.statusCode ?? 0;
         final rawBody = _extractBody(error.response?.data);
-        final lower = rawBody.toLowerCase();
+        final lower = '${error.message ?? ''} $rawBody'.toLowerCase();
+
+        if (_isMaxTokensMessage(lower)) {
+          return AppException(
+            code: 'MAX_TOKENS',
+            category: AppErrorCategory.quota,
+            userMessage:
+                'Limite massimo di token di output raggiunto ($statusCode).',
+            suggestion:
+                'Riduci i file target o passa a un modello con limite di token maggiore.',
+            isRetryable: true,
+            cause: error,
+            stackTrace: stackTrace,
+          );
+        }
 
         if (statusCode == 401) {
           return AppException(
@@ -167,14 +181,12 @@ class ErrorMapper {
         }
 
         if (statusCode == 403) {
-          final isQuota = lower.contains('quota') ||
-              lower.contains('rate limit') ||
-              lower.contains('exceeded');
+          final isQuota = _isQuotaOrRateLimitMessage(lower);
           return AppException(
-            code: isQuota ? 'QUOTA_OR_RATE_LIMIT' : 'HTTP_FORBIDDEN',
+            code: isQuota ? 'QUOTA_EXHAUSTED' : 'HTTP_FORBIDDEN',
             category: isQuota ? AppErrorCategory.quota : AppErrorCategory.auth,
             userMessage: isQuota
-                ? 'Quota o rate limit raggiunto (403).'
+                ? 'Quota o token esauriti per questo modello (403).'
                 : 'Accesso negato (403).',
             suggestion: isQuota
                 ? 'Attendi il reset o abilita il fallback su un altro modello/provider.'
@@ -213,12 +225,41 @@ class ErrorMapper {
         }
 
         if (statusCode == 429) {
+          if (_isOverloadedMessage(lower)) {
+            return AppException(
+              code: 'MODEL_OVERLOADED',
+              category: AppErrorCategory.server,
+              userMessage:
+                  'Server del modello temporaneamente sovraccarico (429).',
+              suggestion:
+                  'Riprova tra poco oppure attiva il fallback su un altro modello.',
+              isRetryable: true,
+              cause: error,
+              stackTrace: stackTrace,
+            );
+          }
+
           return AppException(
-            code: 'HTTP_RATE_LIMIT',
+            code: 'QUOTA_EXHAUSTED',
             category: AppErrorCategory.quota,
-            userMessage: 'Troppe richieste / quota esaurita (429).',
+            userMessage:
+                'Quota o token esauriti / troppe richieste (429).',
             suggestion:
-                'Attendi o attiva il fallback automatico su un altro modello AI.',
+                'Attendi il reset della quota o attiva il fallback automatico su un altro modello AI.',
+            isRetryable: true,
+            cause: error,
+            stackTrace: stackTrace,
+          );
+        }
+
+        if (statusCode == 503 || statusCode == 529 || _isOverloadedMessage(lower)) {
+          return AppException(
+            code: 'MODEL_OVERLOADED',
+            category: AppErrorCategory.server,
+            userMessage:
+                'Server del modello temporaneamente sovraccarico ($statusCode).',
+            suggestion:
+                'Riprova tra qualche istante o usa il fallback su un altro modello.',
             isRetryable: true,
             cause: error,
             stackTrace: stackTrace,
@@ -252,12 +293,36 @@ class ErrorMapper {
           code: 'HTTP_UNKNOWN',
           category: AppErrorCategory.network,
           userMessage: error.message ?? 'Errore HTTP non gestito.',
-          suggestion: 'Riprova l\'operazione.',
+          suggestion: "Riprova l'operazione.",
           isRetryable: true,
           cause: error,
           stackTrace: stackTrace,
-        );  
+        );
     }
+  }
+
+  static bool _isMaxTokensMessage(String lower) {
+    return lower.contains('max_tokens') ||
+        lower.contains('max output tokens') ||
+        lower.contains('finish_reason":"length') ||
+        lower.contains('finishreason":"max_tokens');
+  }
+
+  static bool _isOverloadedMessage(String lower) {
+    return lower.contains('overloaded') ||
+        lower.contains('server overloaded') ||
+        lower.contains('high demand') ||
+        lower.contains('temporarily unavailable') ||
+        lower.contains('unavailable');
+  }
+
+  static bool _isQuotaOrRateLimitMessage(String lower) {
+    return lower.contains('quota') ||
+        lower.contains('rate limit') ||
+        lower.contains('exceeded') ||
+        lower.contains('resource_exhausted') ||
+        lower.contains('insufficient_quota') ||
+        lower.contains('billing');
   }
 
   static String _extractBody(dynamic data) {

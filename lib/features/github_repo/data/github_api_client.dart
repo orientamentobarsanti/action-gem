@@ -91,6 +91,56 @@ class GithubApiClient {
     }
   }
 
+  Future<String> createBranchFromRef({
+    required String owner,
+    required String repo,
+    required String token,
+    required String sourceBranch,
+    required String newBranch,
+  }) async {
+    _validateRepo(owner, repo);
+    final source = sourceBranch.trim();
+    final target = newBranch.trim().replaceFirst(RegExp(r'^refs/heads/'), '');
+    if (source.isEmpty || target.isEmpty) {
+      throw const AppException(
+        code: 'INVALID_BRANCH_NAME',
+        category: AppErrorCategory.validation,
+        userMessage: 'Nome branch sorgente o destinazione non valido.',
+      );
+    }
+
+    try {
+      final auth = _authOptions(token);
+      final sourceRefRes = await _dio.get(
+        '/repos/$owner/$repo/git/ref/heads/$source',
+        options: auth,
+      );
+      final refData = sourceRefRes.data ?? const <String, dynamic>{};
+      final obj = refData['object'] as Map<String, dynamic>? ??
+          const <String, dynamic>{};
+      final sha = obj['sha'] as String? ?? '';
+      if (sha.isEmpty) {
+        throw const AppException(
+          code: 'SOURCE_BRANCH_SHA_MISSING',
+          category: AppErrorCategory.parsing,
+          userMessage: 'Impossibile leggere lo SHA del branch sorgente.',
+        );
+      }
+
+      await _dio.post(
+        '/repos/$owner/$repo/git/refs',
+        data: <String, dynamic>{
+          'ref': 'refs/heads/$target',
+          'sha': sha,
+        },
+        options: auth,
+      );
+      return target;
+    } catch (e, st) {
+      throw ErrorMapper.map(e, st);
+    }
+  }
+
   Future<List<CommitInfo>> listCommits({
     required String owner,
     required String repo,
@@ -147,7 +197,6 @@ class GithubApiClient {
     }
   }
 
-  /// Alias compatibile con [RepoExplorerController.refreshRepo].
   Future<List<TreeEntry>> getRecursiveTree({
     required String token,
     required String owner,
@@ -237,9 +286,7 @@ class GithubApiClient {
               ),
             );
           }
-        } catch (_) {
-          // Ignora workflow non leggibili o privi di YAML valido.
-        }
+        } catch (_) {}
       }
       return results;
     } catch (e, st) {
@@ -420,7 +467,6 @@ class GithubApiClient {
     }
   }
 
-  /// Alias compatibile con [CommitReviewController.pushSelected].
   Future<CommitPushResult> pushAtomicChanges({
     required String token,
     required String owner,

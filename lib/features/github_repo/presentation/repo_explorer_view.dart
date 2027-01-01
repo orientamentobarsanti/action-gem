@@ -186,7 +186,10 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
   }
 
   Future<void> refreshRepo({String? branchOverride}) async {
-    final settings = ref.read(settingsControllerProvider).settings;
+    final settingsState = ref.read(settingsControllerProvider);
+    if (settingsState.isLoading) return;
+
+    final settings = settingsState.settings;
     if (!settings.hasValidRepoTarget) {
       state = state.copyWith(
         error: const AppException(
@@ -283,6 +286,62 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
     }
   }
 
+  Future<String> createAndPushBranch({required String newBranchName}) async {
+    final settings = ref.read(settingsControllerProvider).settings;
+    if (!settings.hasValidRepoTarget) {
+      const ex = AppException(
+        code: 'REPO_NOT_CONFIGURED',
+        category: AppErrorCategory.validation,
+        userMessage: 'Owner o repository GitHub non impostati.',
+      );
+      state = state.copyWith(error: ex);
+      throw ex;
+    }
+
+    final trimmed = newBranchName.trim();
+    if (trimmed.isEmpty) {
+      const ex = AppException(
+        code: 'INVALID_BRANCH_NAME',
+        category: AppErrorCategory.validation,
+        userMessage: 'Inserisci un nome valido per il nuovo branch.',
+      );
+      state = state.copyWith(error: ex);
+      throw ex;
+    }
+
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+      clearLastPushSummary: true,
+    );
+
+    try {
+      final token = await _resolveToken();
+      final created =
+          await ref.read(githubApiClientProvider).createBranchFromRef(
+                owner: settings.owner,
+                repo: settings.repo,
+                token: token,
+                sourceBranch: state.selectedBranch,
+                newBranch: trimmed,
+              );
+
+      final summary =
+          'Branch "$created" creato e pushato da ${state.selectedBranch}';
+      state = state.copyWith(lastPushSummary: summary);
+      await refreshRepo(branchOverride: created);
+      return summary;
+    } catch (e, st) {
+      final mapped = ErrorMapper.fromAny(
+        e,
+        context: 'RepoExplorerController.createAndPushBranch',
+        stackTrace: st,
+      );
+      state = state.copyWith(isLoading: false, error: mapped);
+      rethrow;
+    }
+  }
+
   Future<void> openFile(String path) async {
     final normalized = _normalizePath(path);
     if (normalized.isEmpty) return;
@@ -340,7 +399,6 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
     }
   }
 
-  /// Crea una bozza NON confermata: resta nell'editor/bozze finché non si preme Conferma.
   void createDraftFile(String rawPath, {String initialContent = ''}) {
     final path = _normalizePath(rawPath);
     if (path.isEmpty) return;
@@ -644,19 +702,81 @@ class RepoExplorerView extends ConsumerStatefulWidget {
 class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
   final _commitController =
       TextEditingController(text: 'chore: aggiorna file e sync repo map');
+  String? _lastLoadedRepoKey;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(repoExplorerControllerProvider.notifier).refreshRepo();
+      _maybeRefreshFromSettings(ref.read(settingsControllerProvider));
     });
+  }
+
+  void _maybeRefreshFromSettings(SettingsState settingsState) {
+    if (settingsState.isLoading) return;
+    final s = settingsState.settings;
+    if (!s.hasValidRepoTarget) return;
+    final key = '${s.owner}/${s.repo}@${s.branch}';
+    final repoState = ref.read(repoExplorerControllerProvider);
+    if (_lastLoadedRepoKey != key && !repoState.isLoading) {
+      _lastLoadedRepoKey = key;
+      ref.read(repoExplorerControllerProvider.notifier).refreshRepo();
+    }
   }
 
   @override
   void dispose() {
     _commitController.dispose();
     super.dispose();
+  }
+
+  Future<void> _promptNewBranch(String sourceBranch) async {
+    final controller = TextEditingController();
+    final branchName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nuovo branch'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Nome branch (da $sourceBranch)',
+            hintText: 'feat/nuova-funzione',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: const Text('Crea e pusha'),
+          ),
+        ],
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      controller.dispose();
+    });
+    if (!mounted || branchName == null || branchName.trim().isEmpty) return;
+
+    try {
+      final summary = await ref
+          .read(repoExplorerControllerProvider.notifier)
+          .createAndPushBranch(newBranchName: branchName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(summary)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final appEx = ErrorMapper.fromAny(e, context: '_promptNewBranch');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Errore branch: ${appEx.userMessage}')),
+      );
+    }
   }
 
   Future<void> _promptNewFile() async {
@@ -717,6 +837,10 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<SettingsState>(settingsControllerProvider, (prev, next) {
+      _maybeRefreshFromSettings(next);
+    });
+
     final state = ref.watch(repoExplorerControllerProvider);
     final controller = ref.read(repoExplorerControllerProvider.notifier);
     final isWide = MediaQuery.sizeOf(context).width >= 1000;
@@ -745,236 +869,252 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
         (state.confirmedStagedFiles.length - confirmedNewCount).clamp(0, 9999);
     final confirmedDelCount = state.confirmedDeletedFilePaths.length;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey<String?>(dropdownValue),
-                  value: dropdownValue,
-                  hint: Text(state.selectedBranch),
-                  decoration: const InputDecoration(
-                    labelText: 'Branch',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  items: state.branches
-                      .map((b) =>
-                          DropdownMenuItem(value: b.name, child: Text(b.name)))
-                      .toList(),
-                  onChanged: (branch) {
-                    if (branch != null) {
-                      controller.refreshRepo(branchOverride: branch);
-                    }
-                  },
-                ),
-              ),
-              SizedBox(
-                width: 240,
-                child: TextField(
-                  onChanged: controller.setSearchQuery,
-                  decoration: const InputDecoration(
-                    labelText: 'Filtra file',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              FilterChip(
-                selected: state.onlyDraftsFilter,
-                onSelected: (_) => controller.toggleOnlyDraftsFilter(),
-                label: Text('Solo confermati ($confirmedCount)'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _promptNewFile,
-                icon: const Icon(Icons.note_add_outlined),
-                label: const Text('Nuovo file'),
-              ),
-              FilledButton.icon(
-                onPressed:
-                    state.isLoading ? null : () => controller.refreshRepo(),
-                icon: state.isLoading
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-                label: const Text('Aggiorna'),
-              ),
-              OutlinedButton.icon(
-                onPressed: state.workflows.isEmpty
-                    ? null
-                    : () => _openWorkflowSheet(state),
-                icon: const Icon(Icons.play_circle_outline),
-                label: Text('Actions (${state.workflows.length})'),
-              ),
-            ],
-          ),
-        ),
-        if (missingBootstrap.isNotEmpty && state.tree.isNotEmpty)
+    return SafeArea(
+      child: Column(
+        children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Card(
-              color: Theme.of(context).colorScheme.secondaryContainer,
-              child: ListTile(
-                leading: const Icon(Icons.auto_fix_high_outlined),
-                title: const Text('Kit Sync Repo Map non completo'),
-                subtitle: Text('Mancanti: ${missingBootstrap.join(", ")}'),
-                trailing: FilledButton.tonal(
-                  onPressed: controller.stageSyncRepoMapKit,
-                  child: const Text('Prepara kit + README'),
+            padding: const EdgeInsets.all(12),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey<String?>(dropdownValue),
+                    value: dropdownValue,
+                    hint: Text(state.selectedBranch),
+                    decoration: const InputDecoration(
+                      labelText: 'Branch',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: state.branches
+                        .map((b) => DropdownMenuItem(
+                            value: b.name, child: Text(b.name)))
+                        .toList(),
+                    onChanged: (branch) {
+                      if (branch != null) {
+                        controller.refreshRepo(branchOverride: branch);
+                      }
+                    },
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: state.isLoading
+                      ? null
+                      : () => _promptNewBranch(state.selectedBranch),
+                  icon: const Icon(Icons.call_split),
+                  label: const Text('Nuovo branch'),
+                ),
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    onChanged: controller.setSearchQuery,
+                    decoration: const InputDecoration(
+                      labelText: 'Filtra file',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                FilterChip(
+                  selected: state.onlyDraftsFilter,
+                  onSelected: (_) => controller.toggleOnlyDraftsFilter(),
+                  label: Text('Solo confermati ($confirmedCount)'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _promptNewFile,
+                  icon: const Icon(Icons.note_add_outlined),
+                  label: const Text('Nuovo file'),
+                ),
+                FilledButton.icon(
+                  onPressed:
+                      state.isLoading ? null : () => controller.refreshRepo(),
+                  icon: state.isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                  label: const Text('Aggiorna'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: state.workflows.isEmpty
+                      ? null
+                      : () => _openWorkflowSheet(state),
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: Text('Actions (${state.workflows.length})'),
+                ),
+              ],
+            ),
+          ),
+          if (missingBootstrap.isNotEmpty && state.tree.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Card(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                child: ListTile(
+                  leading: const Icon(Icons.auto_fix_high_outlined),
+                  title: const Text('Kit Sync Repo Map non completo'),
+                  subtitle: Text('Mancanti: ${missingBootstrap.join(", ")}'),
+                  trailing: FilledButton.tonal(
+                    onPressed: controller.stageSyncRepoMapKit,
+                    child: const Text('Prepara kit + README'),
+                  ),
                 ),
               ),
             ),
-          ),
-        if (confirmedCount > 0 || state.unconfirmedDraftCount > 0)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Chip(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.primaryContainer,
-                      label: Text(
-                        'Confermati: $confirmedCount '
-                        '(+$confirmedNewCount NEW · '
-                        '~$confirmedModCount MOD · '
-                        '-$confirmedDelCount DEL)',
-                      ),
-                    ),
-                    if (state.unconfirmedDraftCount > 0)
+          if (confirmedCount > 0 || state.unconfirmedDraftCount > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       Chip(
                         backgroundColor:
-                            Theme.of(context).colorScheme.surfaceContainerHigh,
+                            Theme.of(context).colorScheme.primaryContainer,
                         label: Text(
-                          'Bozze non confermate: ${state.unconfirmedDraftCount}',
+                          'Confermati: $confirmedCount '
+                          '(+$confirmedNewCount NEW · '
+                          '~$confirmedModCount MOD · '
+                          '-$confirmedDelCount DEL)',
                         ),
                       ),
-                    SizedBox(
-                      width: 340,
-                      child: TextField(
-                        controller: _commitController,
-                        decoration: const InputDecoration(
-                          labelText: 'Messaggio commit unico',
-                          isDense: true,
-                          border: OutlineInputBorder(),
+                      if (state.unconfirmedDraftCount > 0)
+                        Chip(
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHigh,
+                          label: Text(
+                            'Bozze non confermate: ${state.unconfirmedDraftCount}',
+                          ),
+                        ),
+                      SizedBox(
+                        width: 340,
+                        child: TextField(
+                          controller: _commitController,
+                          decoration: const InputDecoration(
+                            labelText: 'Messaggio commit unico',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: (state.isPushingDrafts || confirmedCount == 0)
-                          ? null
-                          : () => controller.pushAllConfirmed(
-                                message: _commitController.text,
-                              ),
-                      icon: state.isPushingDrafts
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cloud_upload_outlined),
-                      label: Text('Push unico ($confirmedCount)'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        if (state.lastPushSummary != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Text(
-              state.lastPushSummary!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        if (state.error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: ErrorBanner(
-              error: state.error!,
-              onRetry: state.isLoading ? null : () => controller.refreshRepo(),
-              onDismiss: controller.clearError,
-            ),
-          ),
-        const Divider(height: 1),
-        Expanded(
-          child: isWide
-              ? Row(
-                  children: [
-                    SizedBox(
-                      width: 380,
-                      child: _TreeStagedAndCommitsPanel(
-                        state: state,
-                        repoPaths: repoPaths,
-                        onSelectFile: controller.openFile,
-                        onRemoveDraft: controller.removeDraft,
-                        onMarkDelete: controller.markFileForDeletion,
-                      ),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: _EditorArea(state: state, controller: controller),
-                      ),
-                    ),
-                  ],
-                )
-              : DefaultTabController(
-                  length: 2,
-                  child: Column(
-                    children: [
-                      const TabBar(
-                        tabs: [
-                          Tab(text: 'Albero & Confermati'),
-                          Tab(text: 'Editor File'),
-                        ],
-                      ),
-                      Expanded(
-                        child: TabBarView(
-                          children: [
-                            _TreeStagedAndCommitsPanel(
-                              state: state,
-                              repoPaths: repoPaths,
-                              onSelectFile: controller.openFile,
-                              onRemoveDraft: controller.removeDraft,
-                              onMarkDelete: controller.markFileForDeletion,
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: _EditorArea(
-                                state: state,
-                                controller: controller,
-                              ),
-                            ),
-                          ],
-                        ),
+                      FilledButton.icon(
+                        onPressed:
+                            (state.isPushingDrafts || confirmedCount == 0)
+                                ? null
+                                : () => controller.pushAllConfirmed(
+                                      message: _commitController.text,
+                                    ),
+                        icon: state.isPushingDrafts
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.cloud_upload_outlined),
+                        label: Text('Push unico ($confirmedCount)'),
                       ),
                     ],
                   ),
                 ),
-        ),
-      ],
+              ),
+            ),
+          if (state.lastPushSummary != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(
+                state.lastPushSummary!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          if (state.error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: ErrorBanner(
+                error: state.error!,
+                onRetry:
+                    state.isLoading ? null : () => controller.refreshRepo(),
+                onDismiss: controller.clearError,
+              ),
+            ),
+          const Divider(height: 1),
+          Expanded(
+            child: isWide
+                ? Row(
+                    children: [
+                      SizedBox(
+                        width: 380,
+                        child: _TreeStagedAndCommitsPanel(
+                          state: state,
+                          repoPaths: repoPaths,
+                          onSelectFile: controller.openFile,
+                          onRemoveDraft: controller.removeDraft,
+                          onMarkDelete: controller.markFileForDeletion,
+                        ),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: _EditorArea(
+                              state: state, controller: controller),
+                        ),
+                      ),
+                    ],
+                  )
+                : DefaultTabController(
+                    length: 2,
+                    child: Column(
+                      children: [
+                        const TabBar(
+                          tabs: [
+                            Tab(text: 'Albero & Confermati'),
+                            Tab(text: 'Editor File'),
+                          ],
+                        ),
+                        Expanded(
+                          child: TabBarView(
+                            children: [
+                              _TreeStagedAndCommitsPanel(
+                                state: state,
+                                repoPaths: repoPaths,
+                                onSelectFile: (path) {
+                                  controller.openFile(path);
+                                },
+                                onRemoveDraft: controller.removeDraft,
+                                onMarkDelete: controller.markFileForDeletion,
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: _EditorArea(
+                                  state: state,
+                                  controller: controller,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

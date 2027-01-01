@@ -86,9 +86,7 @@ AiFixGenerationResult? _extractLatestResult(Object? state) {
     final dynamic dyn = state;
     final candidate = dyn.latestResult;
     if (candidate is AiFixGenerationResult) return candidate;
-  } catch (_) {
-    // Stato non ancora migrato con latestResult
-  }
+  } catch (_) {}
   return null;
 }
 
@@ -98,9 +96,7 @@ int _extractRevision(Object? state) {
     final dynamic dyn = state;
     final candidate = dyn.generationRevision;
     if (candidate is int) return candidate;
-  } catch (_) {
-    // Stato non ancora migrato con generationRevision
-  }
+  } catch (_) {}
   return 0;
 }
 
@@ -412,242 +408,264 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
         : state.activePreviewIndex.clamp(0, state.changes.length - 1);
     final isWide = MediaQuery.sizeOf(context).width >= 960 && !widget.isDrawer;
 
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
-          child: Row(
-            children: [
-              const Icon(Icons.auto_fix_high, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Commit AI Fix',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+    final body = SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_fix_high, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'Commit AI Fix',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Chip(
-                visualDensity: VisualDensity.compact,
-                label: Text(
-                  'Confermati: ${state.readyToPushCount}/${state.selectedCount}',
+                const SizedBox(width: 10),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    'Confermati: ${state.readyToPushCount}/${state.selectedCount}',
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final branchField = SizedBox(
-                width: 210,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey<String?>(dropdownValue),
-                  initialValue: dropdownValue,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final branchField = SizedBox(
+                  width: 210,
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey<String?>(dropdownValue),
+                    initialValue: dropdownValue,
+                    decoration: const InputDecoration(
+                      labelText: 'Branch di push',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: branchNames
+                        .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                        .toList(),
+                    onChanged: (val) => setState(() => _branchOverride = val),
+                  ),
+                );
+
+                final messageField = TextField(
+                  controller: _messageController,
+                  onChanged: controller.setCommitMessage,
                   decoration: const InputDecoration(
-                    labelText: 'Branch di push',
+                    labelText: 'Messaggio di commit',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
-                  items: branchNames
-                      .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                      .toList(),
-                  onChanged: (val) => setState(() => _branchOverride = val),
-                ),
-              );
+                );
 
-              final messageField = TextField(
-                controller: _messageController,
-                onChanged: controller.setCommitMessage,
-                decoration: const InputDecoration(
-                  labelText: 'Messaggio di commit',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              );
+                final pushButton = FilledButton.icon(
+                  onPressed: state.isPushing || state.readyToPushCount == 0
+                      ? null
+                      : () =>
+                          controller.pushSelected(branchOverride: currentBranch),
+                  icon: state.isPushing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_upload_outlined),
+                  label: Text('Commit & Push (${state.readyToPushCount})'),
+                );
 
-              final pushButton = FilledButton.icon(
-                onPressed: state.isPushing || state.readyToPushCount == 0
+                final clearButton = state.changes.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Svuota coda AI Fix',
+                        onPressed:
+                            state.isPushing ? null : controller.clearQueue,
+                        icon: const Icon(Icons.clear_all),
+                      );
+
+                if (constraints.maxWidth < 720) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          branchField,
+                          pushButton,
+                          if (clearButton != null) clearButton,
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      messageField,
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    branchField,
+                    const SizedBox(width: 10),
+                    Expanded(child: messageField),
+                    const SizedBox(width: 10),
+                    pushButton,
+                    if (clearButton != null) ...[
+                      const SizedBox(width: 6),
+                      clearButton,
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+          if (state.error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: ErrorBanner(
+                error: state.error!,
+                onRetry: state.isPushing
                     ? null
                     : () =>
                         controller.pushSelected(branchOverride: currentBranch),
-                icon: state.isPushing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.cloud_upload_outlined),
-                label: Text('Commit & Push (${state.readyToPushCount})'),
-              );
-
-              final clearButton = state.changes.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Svuota coda AI Fix',
-                      onPressed: state.isPushing ? null : controller.clearQueue,
-                      icon: const Icon(Icons.clear_all),
-                    );
-
-              if (constraints.maxWidth < 720) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        branchField,
-                        pushButton,
-                        if (clearButton != null) clearButton,
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    messageField,
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  branchField,
-                  const SizedBox(width: 10),
-                  Expanded(child: messageField),
-                  const SizedBox(width: 10),
-                  pushButton,
-                  if (clearButton != null) ...[
-                    const SizedBox(width: 6),
-                    clearButton,
-                  ],
-                ],
-              );
-            },
-          ),
-        ),
-        if (state.error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: ErrorBanner(
-              error: state.error!,
-              onRetry: state.isPushing
-                  ? null
-                  : () => controller.pushSelected(branchOverride: currentBranch),
-              onDismiss: controller.clearError,
+                onDismiss: controller.clearError,
+              ),
             ),
-          ),
-        if (state.lastPushResult != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Material(
-              color: theme.colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(10),
-              child: ListTile(
-                leading: Icon(
-                  Icons.check_circle_outline,
-                  color: theme.colorScheme.onPrimaryContainer,
-                ),
-                title: Text(
-                  'Push AI Fix completato su ${state.lastPushResult!.branch} '
-                  '(${state.lastPushResult!.filesCount} file)',
-                ),
-                subtitle: Text(
-                  'Commit: ${state.lastPushResult!.commitSha.substring(0, 7)}',
+          if (state.lastPushResult != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Material(
+                color: theme.colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.check_circle_outline,
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
+                  title: Text(
+                    'Push AI Fix completato su ${state.lastPushResult!.branch} '
+                    '(${state.lastPushResult!.filesCount} file)',
+                  ),
+                  subtitle: Text(
+                    'Commit: ${state.lastPushResult!.commitSha.substring(0, 7)}',
+                  ),
                 ),
               ),
             ),
+          const Divider(height: 1),
+          Expanded(
+            child: state.changes.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Nessun file in Commit AI Fix.\n'
+                        'Genera una fix in Fix Chat per modificarla e confermarla qui.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : isWide
+                    ? Row(
+                        children: [
+                          SizedBox(
+                            width: 340,
+                            child: _ChangesList(
+                              state: state,
+                              onSelect: controller.selectPreview,
+                              onToggle: controller.toggleChange,
+                            ),
+                          ),
+                          const VerticalDivider(width: 1),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: _ChangeEditorPreview(
+                                change: active,
+                                isConfirmed: active != null &&
+                                    state.isConfirmed(active.path),
+                                onConfirm: (content) {
+                                  controller.confirmChangeAt(
+                                      activeIndex, content);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'AI Fix confermato: ${active!.path}',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : DefaultTabController(
+                        length: 2,
+                        child: Column(
+                          children: [
+                            TabBar(
+                              tabs: [
+                                Tab(text: 'File (${state.changes.length})'),
+                                const Tab(text: 'Editor'),
+                              ],
+                            ),
+                            Expanded(
+                              child: TabBarView(
+                                children: [
+                                  Builder(
+                                    builder: (tabCtx) => _ChangesList(
+                                      state: state,
+                                      onSelect: (index) {
+                                        controller.selectPreview(index);
+                                        DefaultTabController.of(tabCtx)
+                                            .animateTo(1);
+                                      },
+                                      onToggle: controller.toggleChange,
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: _ChangeEditorPreview(
+                                      change: active,
+                                      isConfirmed: active != null &&
+                                          state.isConfirmed(active.path),
+                                      onConfirm: (content) {
+                                        controller.confirmChangeAt(
+                                            activeIndex, content);
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'AI Fix confermato: ${active!.path}',
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
           ),
-        const Divider(height: 1),
-        Expanded(
-          child: state.changes.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Nessun file in Commit AI Fix.\n'
-                      'Genera una fix in Fix Chat per modificarla e confermarla qui.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                )
-              : isWide
-                  ? Row(
-                      children: [
-                        SizedBox(
-                          width: 340,
-                          child: _ChangesList(
-                            state: state,
-                            onSelect: controller.selectPreview,
-                            onToggle: controller.toggleChange,
-                          ),
-                        ),
-                        const VerticalDivider(width: 1),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: _ChangeEditorPreview(
-                              change: active,
-                              isConfirmed: active != null &&
-                                  state.isConfirmed(active.path),
-                              onConfirm: (content) {
-                                controller.confirmChangeAt(activeIndex, content);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      'AI Fix confermato: ${active!.path}',
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      children: [
-                        SizedBox(
-                          height: 220,
-                          child: _ChangesList(
-                            state: state,
-                            onSelect: controller.selectPreview,
-                            onToggle: controller.toggleChange,
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: _ChangeEditorPreview(
-                              change: active,
-                              isConfirmed: active != null &&
-                                  state.isConfirmed(active.path),
-                              onConfirm: (content) {
-                                controller.confirmChangeAt(activeIndex, content);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      'AI Fix confermato: ${active!.path}',
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-        ),
-      ],
+        ],
+      ),
     );
 
     if (!widget.isDrawer) return body;
 
     return Drawer(
       width: 560,
-      child: SafeArea(child: body),
+      child: body,
     );
   }
 }

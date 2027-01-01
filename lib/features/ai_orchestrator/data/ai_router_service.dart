@@ -7,18 +7,44 @@ import 'package:action_gem/features/settings/models/app_settings.dart';
 import '../models/ai_fix_plan.dart';
 import 'ai_provider_client.dart';
 
+enum AiFailureKind {
+  missingKey,
+  contextWindowExceeded,
+  maxTokens,
+  quotaExhausted,
+  serverOverloaded,
+  parsing,
+  other,
+}
+
 class AiRouteAttemptLog {
   final String model;
   final bool succeeded;
   final String? errorCode;
   final String? errorMessage;
+  final AiFailureKind? failureKind;
 
   const AiRouteAttemptLog({
     required this.model,
     required this.succeeded,
     this.errorCode,
     this.errorMessage,
+    this.failureKind,
   });
+
+  String get shortStatus {
+    if (succeeded) return 'OK $model';
+    final tag = switch (failureKind) {
+      AiFailureKind.serverOverloaded => 'OVERLOADED',
+      AiFailureKind.quotaExhausted => 'QUOTA',
+      AiFailureKind.maxTokens => 'MAX_TOKENS',
+      AiFailureKind.contextWindowExceeded => 'CTX_LIMIT',
+      AiFailureKind.parsing => 'JSON_ERR',
+      AiFailureKind.missingKey => 'NO_KEY',
+      AiFailureKind.other || null => errorCode ?? 'ERR',
+    };
+    return 'FAIL $model ($tag)';
+  }
 }
 
 class AiRouterService {
@@ -170,6 +196,7 @@ $filesBlock
             succeeded: false,
             errorCode: 'MISSING_KEY',
             errorMessage: 'Chiave assente per ${route.provider.label}',
+            failureKind: AiFailureKind.missingKey,
           ),
         );
         continue;
@@ -191,6 +218,7 @@ $filesBlock
             succeeded: false,
             errorCode: lastException.code,
             errorMessage: lastException.userMessage,
+            failureKind: AiFailureKind.contextWindowExceeded,
           ),
         );
         if (!settings.autoFallbackOnQuota) break;
@@ -217,25 +245,31 @@ $filesBlock
         );
         return (rawText: rawText, modelUsed: route.qualifiedName);
       } catch (e, st) {
-        final appEx = ErrorMapper.fromAny(
+        final rawEx = ErrorMapper.fromAny(
           e,
           context: route.qualifiedName,
           stackTrace: st,
         );
-        lastException = appEx;
+        final classified = _classifyFailure(rawEx);
+        lastException = classified.exception;
+
         _lastLogs.add(
           AiRouteAttemptLog(
             model: route.qualifiedName,
             succeeded: false,
-            errorCode: appEx.code,
-            errorMessage: appEx.userMessage,
+            errorCode: classified.exception.code,
+            errorMessage: classified.exception.userMessage,
+            failureKind: classified.kind,
           ),
         );
 
         final shouldFallback = settings.autoFallbackOnQuota &&
-            (appEx.isRetryable ||
-                appEx.category == AppErrorCategory.quota ||
-                appEx.category == AppErrorCategory.parsing);
+            (classified.kind == AiFailureKind.serverOverloaded ||
+                classified.kind == AiFailureKind.quotaExhausted ||
+                classified.kind == AiFailureKind.maxTokens ||
+                classified.kind == AiFailureKind.contextWindowExceeded ||
+                classified.kind == AiFailureKind.parsing ||
+                classified.exception.isRetryable);
 
         if (!shouldFallback) {
           rethrow;
@@ -250,6 +284,88 @@ $filesBlock
           userMessage: 'Nessun provider AI disponibile o configurato.',
           suggestion: 'Controlla le API key nelle Impostazioni e riprova.',
         );
+  }
+
+  ({AiFailureKind kind, AppException exception}) _classifyFailure(
+    AppException ex,
+  ) {
+    final code = ex.code.toUpperCase();
+    final msg = '${ex.userMessage} ${ex.cause ?? ''}'.toLowerCase();
+
+    if (code == 'MAX_TOKENS' || msg.contains('max_tokens')) {
+      return (
+        kind: AiFailureKind.maxTokens,
+        exception: AppException(
+          category: AppErrorCategory.quota,
+          code: 'MAX_TOKENS',
+          userMessage:
+              'Limite token di output raggiunto per il modello: ${ex.userMessage}',
+          suggestion:
+              'Riduci i file target o passa a un modello con limite di output maggiore.',
+          isRetryable: true,
+          cause: ex.cause,
+        ),
+      );
+    }
+
+    if (code == 'CONTEXT_WINDOW_EXCEEDED') {
+      return (kind: AiFailureKind.contextWindowExceeded, exception: ex);
+    }
+
+    final isOverload = code.contains('503') ||
+        code.contains('529') ||
+        code.contains('OVERLOADED') ||
+        code.contains('UNAVAILABLE') ||
+        msg.contains('overloaded') ||
+        msg.contains('high demand') ||
+        msg.contains('temporarily unavailable') ||
+        msg.contains('server overloaded');
+
+    if (isOverload) {
+      return (
+        kind: AiFailureKind.serverOverloaded,
+        exception: AppException(
+          category: ex.category,
+          code: 'MODEL_OVERLOADED',
+          userMessage:
+              'Server del modello temporaneamente sovraccarico (${ex.userMessage}).',
+          suggestion:
+              'Riprova tra poco oppure usa il fallback su un altro modello.',
+          isRetryable: true,
+          cause: ex.cause,
+        ),
+      );
+    }
+
+    final isQuota = ex.category == AppErrorCategory.quota ||
+        code.contains('429') ||
+        code.contains('QUOTA') ||
+        msg.contains('quota') ||
+        msg.contains('resource_exhausted') ||
+        msg.contains('insufficient_quota') ||
+        msg.contains('billing');
+
+    if (isQuota) {
+      return (
+        kind: AiFailureKind.quotaExhausted,
+        exception: AppException(
+          category: AppErrorCategory.quota,
+          code: 'QUOTA_EXHAUSTED',
+          userMessage:
+              'Quota o token esauriti per questo modello (${ex.userMessage}).',
+          suggestion:
+              'Attendi il reset della quota o passa a un modello/provider alternativo.',
+          isRetryable: true,
+          cause: ex.cause,
+        ),
+      );
+    }
+
+    if (ex.category == AppErrorCategory.parsing) {
+      return (kind: AiFailureKind.parsing, exception: ex);
+    }
+
+    return (kind: AiFailureKind.other, exception: ex);
   }
 
   String _keyForProvider(SecretsBundle secrets, AiProviderKind provider) {

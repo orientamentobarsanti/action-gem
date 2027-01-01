@@ -90,31 +90,13 @@ class FixChatController extends Notifier<FixChatState> {
       final settings = settingsState.settings;
       final secrets = settingsState.secrets;
       final repoState = ref.read(repoExplorerControllerProvider);
-      final reviewState = ref.read(commitReviewControllerProvider);
 
-      if (!settings.hasValidRepoTarget) {
-        throw const AppException(
-          category: AppErrorCategory.validation,
-          code: 'REPO_NOT_CONFIGURED',
-          userMessage: 'Repository GitHub non configurato.',
-          suggestion: 'Imposta owner e nome repository in Impostazioni.',
-        );
-      }
-
-      if (!secrets.hasAnyAiKey) {
-        throw const AppException(
-          category: AppErrorCategory.auth,
-          code: 'MISSING_AI_KEYS',
-          userMessage: 'Nessuna API key AI configurata.',
-          suggestion: 'Inserisci almeno una chiave AI in Impostazioni.',
-        );
-      }
+      _validatePrerequisites(settings, secrets);
 
       final router = ref.read(aiRouterServiceProvider);
       final repoPaths =
           repoState.tree.where((e) => e.isFile).map((e) => e.path).toList();
 
-      // Step A: discovery dei file target + nuovi file tramite descrittore.
       final plan = await router.selectFilesForTask(
         settings: settings,
         secrets: secrets,
@@ -134,6 +116,8 @@ class FixChatController extends Notifier<FixChatState> {
         targetFiles: plan.targetFiles,
         newFiles: plan.plannedNewFiles,
         routeLogs: discoveryLogs,
+        discoveryTask: task,
+        discoveryPlan: plan,
       );
 
       state = state.copyWith(
@@ -141,113 +125,205 @@ class FixChatController extends Notifier<FixChatState> {
         messages: [...state.messages, planMsg],
       );
 
-      // Step B: usa prima eventuali bozze già in CommitReviewState, poi GitHub.
-      final pendingByPath = <String, String>{
-        for (final c in reviewState.changes) c.path: c.content,
-      };
-      final api = ref.read(githubApiClientProvider);
-      final branch = repoState.selectedBranch.isNotEmpty
-          ? repoState.selectedBranch
-          : settings.branch;
-
-      final fetchedContents = <String, String>{};
-      final missingFiles = <String>[];
-
-      for (final filePath in plan.targetFiles) {
-        if (pendingByPath.containsKey(filePath)) {
-          fetchedContents[filePath] = pendingByPath[filePath]!;
-          continue;
-        }
-        try {
-          final content = await api.getFileContent(
-            token: secrets.githubPat,
-            owner: settings.owner,
-            repo: settings.repo,
-            path: filePath,
-            ref: branch,
-          );
-          fetchedContents[filePath] = content;
-        } on AppException {
-          missingFiles.add(filePath);
-        }
-      }
-
-      final effectiveNewFiles = <String>{
-        ...plan.plannedNewFiles,
-        ...missingFiles,
-      }.toList();
-
-      // Step C: generazione fix e nuovi file.
-      state = state.copyWith(phase: FixPhase.generatingFix);
-
-      final generation = await router.generateFixChanges(
+      await _runFetchAndGenerate(
+        task: task,
+        plan: plan,
         settings: settings,
         secrets: secrets,
-        userTask: task,
-        existingFilesContent: fetchedContents,
-        plannedNewFiles: effectiveNewFiles,
-        descriptor: repoState.descriptor,
+        repoState: repoState,
       );
-
-      final genLogs = _formatLogs(router.lastAttemptLogs);
-      final modifiedPaths = generation.changes
-          .where((c) => c.action == AiChangeAction.modify)
-          .map((c) => c.path)
-          .toList();
-      final createdPaths = generation.changes
-          .where((c) => c.action == AiChangeAction.create)
-          .map((c) => c.path)
-          .toList();
-
-      final assistantMsg = ChatMessage(
-        id: 'a_${DateTime.now().microsecondsSinceEpoch}',
-        role: ChatRole.assistant,
-        text:
-            '${generation.summary}\nCommit suggerito: ${generation.commitMessage}',
-        timestamp: DateTime.now(),
-        modelUsed: generation.modelUsed,
-        targetFiles: modifiedPaths,
-        newFiles: createdPaths,
-        routeLogs: genLogs,
-      );
-
-      state = state.copyWith(
-        phase: FixPhase.completed,
-        messages: [...state.messages, assistantMsg],
-        latestResult: generation,
-        generationRevision: state.generationRevision + 1,
-      );
-
-      ref.read(onFixGeneratedProvider)?.call(generation);
     } catch (e) {
-      final appEx =
-          ErrorMapper.fromAny(e, context: 'FixChatController.sendTask');
-      final errMsg = ChatMessage(
-        id: 'e_${DateTime.now().microsecondsSinceEpoch}',
-        role: ChatRole.system,
-        text: appEx.userMessage,
-        timestamp: DateTime.now(),
-        errorCode: appEx.code,
-        routeLogs:
-            _formatLogs(ref.read(aiRouterServiceProvider).lastAttemptLogs),
-      );
+      _handleError(e);
+    }
+  }
 
-      state = state.copyWith(
-        phase: FixPhase.failed,
-        messages: [...state.messages, errMsg],
-        error: appEx,
+  Future<void> resumeFromDiscovery(String messageId) async {
+    if (state.isBusy) return;
+
+    final msg = state.messages.cast<ChatMessage?>().firstWhere(
+          (m) => m?.id == messageId,
+          orElse: () => null,
+        );
+    if (msg == null || !msg.canResumeFromDiscovery) return;
+
+    final task = msg.discoveryTask ?? _findPrecedingUserTask(messageId);
+    final plan = msg.discoveryPlan!;
+
+    final resumeMsg = ChatMessage(
+      id: 'r_${DateTime.now().microsecondsSinceEpoch}',
+      role: ChatRole.system,
+      text:
+          'Ripresa dalla fase Discovery per ${plan.targetFiles.length} file target.',
+      timestamp: DateTime.now(),
+    );
+
+    state = state.copyWith(
+      phase: FixPhase.fetchingFiles,
+      messages: [...state.messages, resumeMsg],
+      clearError: true,
+    );
+
+    try {
+      final settingsState = ref.read(settingsControllerProvider);
+      final settings = settingsState.settings;
+      final secrets = settingsState.secrets;
+      final repoState = ref.read(repoExplorerControllerProvider);
+
+      _validatePrerequisites(settings, secrets);
+
+      await _runFetchAndGenerate(
+        task: task,
+        plan: plan,
+        settings: settings,
+        secrets: secrets,
+        repoState: repoState,
+      );
+    } catch (e) {
+      _handleError(e);
+    }
+  }
+
+  String _findPrecedingUserTask(String messageId) {
+    final idx = state.messages.indexWhere((m) => m.id == messageId);
+    if (idx <= 0) return '';
+    for (var i = idx - 1; i >= 0; i--) {
+      if (state.messages[i].role == ChatRole.user) {
+        return state.messages[i].text;
+      }
+    }
+    return '';
+  }
+
+  void _validatePrerequisites(dynamic settings, dynamic secrets) {
+    if (!settings.hasValidRepoTarget) {
+      throw const AppException(
+        category: AppErrorCategory.validation,
+        code: 'REPO_NOT_CONFIGURED',
+        userMessage: 'Repository GitHub non configurato.',
+        suggestion: 'Imposta owner e nome repository in Impostazioni.',
+      );
+    }
+
+    if (!secrets.hasAnyAiKey) {
+      throw const AppException(
+        category: AppErrorCategory.auth,
+        code: 'MISSING_AI_KEYS',
+        userMessage: 'Nessuna API key AI configurata.',
+        suggestion: 'Inserisci almeno una chiave AI in Impostazioni.',
       );
     }
   }
 
-  List<String> _formatLogs(List<AiRouteAttemptLog> logs) {
-    return logs
-        .map(
-          (l) => l.succeeded
-              ? 'OK ${l.model}'
-              : 'FAIL ${l.model} (${l.errorCode ?? "ERR"})',
-        )
+  Future<void> _runFetchAndGenerate({
+    required String task,
+    required AiFileSelectionPlan plan,
+    required dynamic settings,
+    required dynamic secrets,
+    required dynamic repoState,
+  }) async {
+    final reviewState = ref.read(commitReviewControllerProvider);
+    final router = ref.read(aiRouterServiceProvider);
+
+    final pendingByPath = <String, String>{
+      for (final c in reviewState.changes) c.path: c.content,
+    };
+    final api = ref.read(githubApiClientProvider);
+    final branch = repoState.selectedBranch.isNotEmpty
+        ? repoState.selectedBranch
+        : settings.branch;
+
+    final fetchedContents = <String, String>{};
+    final missingFiles = <String>[];
+
+    for (final filePath in plan.targetFiles) {
+      if (pendingByPath.containsKey(filePath)) {
+        fetchedContents[filePath] = pendingByPath[filePath]!;
+        continue;
+      }
+      try {
+        final content = await api.getFileContent(
+          token: secrets.githubPat,
+          owner: settings.owner,
+          repo: settings.repo,
+          path: filePath,
+          ref: branch,
+        );
+        fetchedContents[filePath] = content;
+      } on AppException {
+        missingFiles.add(filePath);
+      }
+    }
+
+    final effectiveNewFiles = <String>{
+      ...plan.plannedNewFiles,
+      ...missingFiles,
+    }.toList();
+
+    state = state.copyWith(phase: FixPhase.generatingFix);
+
+    final generation = await router.generateFixChanges(
+      settings: settings,
+      secrets: secrets,
+      userTask: task,
+      existingFilesContent: fetchedContents,
+      plannedNewFiles: effectiveNewFiles,
+      descriptor: repoState.descriptor,
+    );
+
+    final genLogs = _formatLogs(router.lastAttemptLogs);
+    final modifiedPaths = generation.changes
+        .where((c) => c.action == AiChangeAction.modify)
+        .map((c) => c.path)
         .toList();
+    final createdPaths = generation.changes
+        .where((c) => c.action == AiChangeAction.create)
+        .map((c) => c.path)
+        .toList();
+
+    final assistantMsg = ChatMessage(
+      id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+      role: ChatRole.assistant,
+      text:
+          '${generation.summary}\nCommit suggerito: ${generation.commitMessage}',
+      timestamp: DateTime.now(),
+      modelUsed: generation.modelUsed,
+      targetFiles: modifiedPaths,
+      newFiles: createdPaths,
+      routeLogs: genLogs,
+    );
+
+    state = state.copyWith(
+      phase: FixPhase.completed,
+      messages: [...state.messages, assistantMsg],
+      latestResult: generation,
+      generationRevision: state.generationRevision + 1,
+    );
+
+    ref.read(onFixGeneratedProvider)?.call(generation);
+  }
+
+  void _handleError(Object e) {
+    final appEx =
+        ErrorMapper.fromAny(e, context: 'FixChatController.sendTask');
+    final errMsg = ChatMessage(
+      id: 'e_${DateTime.now().microsecondsSinceEpoch}',
+      role: ChatRole.system,
+      text: appEx.userMessage,
+      timestamp: DateTime.now(),
+      errorCode: appEx.code,
+      routeLogs:
+          _formatLogs(ref.read(aiRouterServiceProvider).lastAttemptLogs),
+    );
+
+    state = state.copyWith(
+      phase: FixPhase.failed,
+      messages: [...state.messages, errMsg],
+      error: appEx,
+    );
+  }
+
+  List<String> _formatLogs(List<AiRouteAttemptLog> logs) {
+    return logs.map((l) => l.shortStatus).toList();
   }
 }
 
@@ -295,7 +371,7 @@ class _FixChatPanelState extends ConsumerState<FixChatPanel> {
     });
   }
 
-  String _phaseLabel(FixPhase phase) {
+  String _phaseLabel(FixPhase phase, int pendingReviewCount) {
     switch (phase) {
       case FixPhase.idle:
         return 'Pronto';
@@ -306,7 +382,9 @@ class _FixChatPanelState extends ConsumerState<FixChatPanel> {
       case FixPhase.generatingFix:
         return 'Generazione fix e nuovi file...';
       case FixPhase.completed:
-        return 'Fix pronta per revisione';
+        return pendingReviewCount > 0
+            ? 'Fix pronta per revisione'
+            : 'Fix committata';
       case FixPhase.failed:
         return 'Errore durante l\'elaborazione';
     }
@@ -315,125 +393,141 @@ class _FixChatPanelState extends ConsumerState<FixChatPanel> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(fixChatControllerProvider);
+    final reviewState = ref.watch(commitReviewControllerProvider);
     final repoState = ref.watch(repoExplorerControllerProvider);
     final theme = Theme.of(context);
+    final pendingCount = reviewState.changes.length;
 
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
-          ),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Chip(
-                avatar: Icon(
-                  state.isBusy ? Icons.sync : Icons.hub_outlined,
-                  size: 18,
+    return SafeArea(
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLow,
+              border: Border(bottom: BorderSide(color: theme.dividerColor)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Chip(
+                  avatar: Icon(
+                    state.isBusy ? Icons.sync : Icons.hub_outlined,
+                    size: 18,
+                  ),
+                  label: Text(_phaseLabel(state.phase, pendingCount)),
                 ),
-                label: Text(_phaseLabel(state.phase)),
-              ),
-              Chip(
-                avatar: const Icon(Icons.schema_outlined, size: 18),
-                label: Text(
-                  repoState.descriptor == null
-                      ? 'Descrittore: assente (fallback albero)'
-                      : 'Descrittore: ${repoState.descriptor!.files.length} file',
-                ),
-              ),
-              if (state.latestResult != null &&
-                  widget.onOpenCommitReview != null)
-                FilledButton.tonalIcon(
-                  onPressed: widget.onOpenCommitReview,
-                  icon: const Icon(Icons.publish_outlined),
+                Chip(
+                  avatar: const Icon(Icons.schema_outlined, size: 18),
                   label: Text(
-                    'Revisiona ${state.latestResult!.changes.length} file',
+                    repoState.descriptor == null
+                        ? 'Descrittore: assente (fallback albero)'
+                        : 'Descrittore: ${repoState.descriptor!.files.length} file',
                   ),
                 ),
-              IconButton(
-                tooltip: 'Pulisci chat',
-                onPressed: state.isBusy
-                    ? null
-                    : ref
-                        .read(fixChatControllerProvider.notifier)
-                        .clearConversation,
-                icon: const Icon(Icons.delete_sweep_outlined),
-              ),
-            ],
+                if (pendingCount > 0 && widget.onOpenCommitReview != null)
+                  FilledButton.tonalIcon(
+                    onPressed: widget.onOpenCommitReview,
+                    icon: const Icon(Icons.publish_outlined),
+                    label: Text('Revisiona $pendingCount file'),
+                  ),
+                IconButton(
+                  tooltip: 'Pulisci chat',
+                  onPressed: state.isBusy
+                      ? null
+                      : ref
+                          .read(fixChatControllerProvider.notifier)
+                          .clearConversation,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                ),
+              ],
+            ),
           ),
-        ),
-        Expanded(
-          child: state.messages.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Descrivi una fix o una nuova funzionalità.\n'
-                      'Action Gem leggerà il descrittore, recupererà solo i file necessari '
-                      'e preparerà modifiche e nuovi file.',
-                      textAlign: TextAlign.center,
+          Expanded(
+            child: state.messages.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Descrivi una fix o una nuova funzionalità.\n'
+                        'Action Gem leggerà il descrittore, recupererà solo i file necessari '
+                        'e preparerà modifiche e nuovi file.',
+                        textAlign: TextAlign.center,
+                      ),
                     ),
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.all(14),
+                    itemCount: state.messages.length,
+                    itemBuilder: (context, index) {
+                      final msg = state.messages[index];
+                      return _MessageBubble(
+                        message: msg,
+                        canResume: msg.canResumeFromDiscovery && !state.isBusy,
+                        onResume: () async {
+                          await ref
+                              .read(fixChatControllerProvider.notifier)
+                              .resumeFromDiscovery(msg.id);
+                          _scrollToBottom();
+                        },
+                      );
+                    },
                   ),
-                )
-              : ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.all(14),
-                  itemCount: state.messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = state.messages[index];
-                    return _MessageBubble(message: msg);
-                  },
-                ),
-        ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _inputController,
-                  minLines: 1,
-                  maxLines: 5,
-                  enabled: !state.isBusy,
-                  decoration: const InputDecoration(
-                    hintText:
-                        'Es. Aggiungi validazione sul branch e crea un test...',
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) => _submit(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: state.isBusy ? null : _submit,
-                icon: state.isBusy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send),
-                label: const Text('Invia'),
-              ),
-            ],
           ),
-        ),
-      ],
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _inputController,
+                    minLines: 1,
+                    maxLines: 5,
+                    enabled: !state.isBusy,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'Es. Aggiungi validazione sul branch e crea un test...',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: state.isBusy ? null : _submit,
+                  icon: state.isBusy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send),
+                  label: const Text('Invia'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class _MessageBubble extends StatelessWidget {
   final ChatMessage message;
+  final bool canResume;
+  final VoidCallback onResume;
 
-  const _MessageBubble({required this.message});
+  const _MessageBubble({
+    required this.message,
+    required this.canResume,
+    required this.onResume,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -517,6 +611,14 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     )
                     .toList(),
+              ),
+            ],
+            if (message.canResumeFromDiscovery) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: canResume ? onResume : null,
+                icon: const Icon(Icons.replay_rounded, size: 18),
+                label: const Text('Riprendi da discovery'),
               ),
             ],
             if (message.routeLogs.isNotEmpty) ...[

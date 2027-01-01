@@ -41,7 +41,7 @@ class ActionGemApp extends ConsumerWidget {
     final selectedIndex = ref.watch(selectedTabProvider);
     final themeMode = ref.watch(themeModeProvider);
     final pendingChangesCount = ref.watch(
-      commitReviewControllerProvider.select((s) => s.selectedCount),
+      commitReviewControllerProvider.select((s) => s.changes.length),
     );
 
     final navItems = <AdaptiveNavItem>[
@@ -62,7 +62,7 @@ class ActionGemApp extends ConsumerWidget {
       ),
       AdaptiveNavItem(
         label: pendingChangesCount > 0
-            ? 'Commit ($pendingChangesCount)'
+            ? 'Commit (\$pendingChangesCount)'
             : 'Commit',
         icon: Icons.publish_outlined,
         selectedIcon: Icons.publish,
