@@ -525,7 +525,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 controller: _modelController,
                                 decoration: const InputDecoration(
                                   labelText: 'Modello preferito',
-                                  hintText: 'gemini-3.5-flash',
+                                  hintText: 'gemini-flash-latest',
                                   border: OutlineInputBorder(),
                                 ),
                               ),

@@ -42,7 +42,7 @@ class AppSettings {
     this.branch = 'main',
     this.descriptorPath = 'repo_map.json',
     this.preferredProvider = AiProviderKind.gemini,
-    this.preferredModel = 'gemini-3.5-flash',
+    this.preferredModel = 'gemini-flash-latest',
     this.autoFallbackOnQuota = true,
   });
 
