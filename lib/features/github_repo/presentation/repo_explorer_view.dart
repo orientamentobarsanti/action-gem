@@ -5,9 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:action_gem/core/errors/app_exception.dart';
 import 'package:action_gem/core/errors/error_mapper.dart';
 import 'package:action_gem/core/storage/secure_secrets_store.dart';
+import 'package:action_gem/features/editor/presentation/editor_page.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
 import 'package:action_gem/shared/widgets/error_banner.dart';
-import 'package:action_gem/shared/widgets/repo_file_editor.dart';
 
 import '../data/descriptor_parser.dart';
 import '../data/github_api_client.dart';
@@ -45,6 +45,8 @@ class RepoExplorerState {
   final bool onlyDraftsFilter;
   final String searchQuery;
   final String? lastPushSummary;
+  final String? branchBanner;
+  final bool branchBannerIsError;
   final AppException? error;
 
   const RepoExplorerState({
@@ -67,6 +69,8 @@ class RepoExplorerState {
     this.onlyDraftsFilter = false,
     this.searchQuery = '',
     this.lastPushSummary,
+    this.branchBanner,
+    this.branchBannerIsError = false,
     this.error,
   });
 
@@ -124,6 +128,9 @@ class RepoExplorerState {
     String? searchQuery,
     String? lastPushSummary,
     bool clearLastPushSummary = false,
+    String? branchBanner,
+    bool clearBranchBanner = false,
+    bool? branchBannerIsError,
     AppException? error,
     bool clearError = false,
   }) {
@@ -149,6 +156,11 @@ class RepoExplorerState {
       lastPushSummary: clearLastPushSummary
           ? null
           : (lastPushSummary ?? this.lastPushSummary),
+      branchBanner:
+          clearBranchBanner ? null : (branchBanner ?? this.branchBanner),
+      branchBannerIsError: clearBranchBanner
+          ? false
+          : (branchBannerIsError ?? this.branchBannerIsError),
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -160,6 +172,11 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
 
   void clearError() {
     state = state.copyWith(clearError: true);
+  }
+
+  void clearBranchBanner() {
+    if (state.branchBanner == null) return;
+    state = state.copyWith(clearBranchBanner: true);
   }
 
   void toggleOnlyDraftsFilter() {
@@ -327,8 +344,12 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
               );
 
       final summary =
-          'Branch "$created" creato e pushato da ${state.selectedBranch}';
-      state = state.copyWith(lastPushSummary: summary);
+          'Branch "$created" creato e pushato da ${state.selectedBranch}.';
+      state = state.copyWith(
+        lastPushSummary: summary,
+        branchBanner: summary,
+        branchBannerIsError: false,
+      );
       await refreshRepo(branchOverride: created);
       return summary;
     } catch (e, st) {
@@ -337,7 +358,103 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
         context: 'RepoExplorerController.createAndPushBranch',
         stackTrace: st,
       );
-      state = state.copyWith(isLoading: false, error: mapped);
+      state = state.copyWith(
+        isLoading: false,
+        error: mapped,
+        branchBanner: 'Errore creazione branch: ${mapped.userMessage}',
+        branchBannerIsError: true,
+      );
+      rethrow;
+    }
+  }
+
+  Future<String> deleteBranch({required String branchName}) async {
+    final settings = ref.read(settingsControllerProvider).settings;
+    if (!settings.hasValidRepoTarget) {
+      const ex = AppException(
+        code: 'REPO_NOT_CONFIGURED',
+        category: AppErrorCategory.validation,
+        userMessage: 'Owner o repository GitHub non impostati.',
+      );
+      state = state.copyWith(
+        error: ex,
+        branchBanner: ex.userMessage,
+        branchBannerIsError: true,
+      );
+      throw ex;
+    }
+
+    final target = branchName.trim();
+    if (target.isEmpty) {
+      const ex = AppException(
+        code: 'INVALID_BRANCH_NAME',
+        category: AppErrorCategory.validation,
+        userMessage: 'Nome branch da eliminare non valido.',
+      );
+      state = state.copyWith(
+        error: ex,
+        branchBanner: ex.userMessage,
+        branchBannerIsError: true,
+      );
+      throw ex;
+    }
+
+    if (state.branches.length <= 1) {
+      const ex = AppException(
+        code: 'CANNOT_DELETE_LAST_BRANCH',
+        category: AppErrorCategory.validation,
+        userMessage: 'Impossibile eliminare l\'unico branch del repository.',
+      );
+      state = state.copyWith(
+        error: ex,
+        branchBanner: ex.userMessage,
+        branchBannerIsError: true,
+      );
+      throw ex;
+    }
+
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+      clearLastPushSummary: true,
+    );
+
+    try {
+      final token = await _resolveToken();
+      await ref.read(githubApiClientProvider).deleteBranch(
+            owner: settings.owner,
+            repo: settings.repo,
+            token: token,
+            branch: target,
+          );
+
+      final remaining = state.branches.where((b) => b.name != target).toList();
+      final fallbackBranch = state.selectedBranch == target
+          ? (remaining.any((b) => b.name == settings.branch)
+              ? settings.branch
+              : remaining.first.name)
+          : state.selectedBranch;
+
+      final summary = 'Branch "$target" eliminato con successo.';
+      state = state.copyWith(
+        lastPushSummary: summary,
+        branchBanner: summary,
+        branchBannerIsError: false,
+      );
+      await refreshRepo(branchOverride: fallbackBranch);
+      return summary;
+    } catch (e, st) {
+      final mapped = ErrorMapper.fromAny(
+        e,
+        context: 'RepoExplorerController.deleteBranch',
+        stackTrace: st,
+      );
+      state = state.copyWith(
+        isLoading: false,
+        error: mapped,
+        branchBanner: 'Errore eliminazione branch "$target": ${mapped.userMessage}',
+        branchBannerIsError: true,
+      );
       rethrow;
     }
   }
@@ -397,6 +514,27 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
         error: ErrorMapper.fromAny(e, context: 'openFile', stackTrace: st),
       );
     }
+  }
+
+  Future<void> openFileInEditor(String path) async {
+    final editorController = ref.read(editorControllerProvider.notifier);
+    editorController.startLoading(source: EditorSource.repoFile, path: path);
+    ref.read(selectedTabProvider.notifier).set(AppTabIndex.editor);
+
+    await openFile(path);
+    final resolvedPath = state.selectedFilePath ?? path;
+    if (state.error != null) {
+      editorController.setError(state.error!);
+      return;
+    }
+
+    editorController.openRepoFile(
+      path: resolvedPath,
+      content:
+          state.stagedFiles[resolvedPath] ?? state.selectedFileContent ?? '',
+      isNewFile: state.draftKindFor(resolvedPath) == DraftChangeKind.added ||
+          state.selectedIsNewFile,
+    );
   }
 
   void createDraftFile(String rawPath, {String initialContent = ''}) {
@@ -659,6 +797,18 @@ class RepoExplorerController extends Notifier<RepoExplorerState> {
         );
   }
 
+  Future<List<WorkflowRunInfo>> listWorkflowRuns({String? branch}) async {
+    final settings = ref.read(settingsControllerProvider).settings;
+    final token = await _resolveToken();
+    return ref.read(githubApiClientProvider).listWorkflowRuns(
+          owner: settings.owner,
+          repo: settings.repo,
+          token: token,
+          branch: branch,
+          perPage: 10,
+        );
+  }
+
   void setSearchQuery(String query) {
     state = state.copyWith(searchQuery: query);
   }
@@ -763,20 +913,56 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
     if (!mounted || branchName == null || branchName.trim().isEmpty) return;
 
     try {
-      final summary = await ref
+      await ref
           .read(repoExplorerControllerProvider.notifier)
           .createAndPushBranch(newBranchName: branchName);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(summary)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      final appEx = ErrorMapper.fromAny(e, context: '_promptNewBranch');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Errore branch: ${appEx.userMessage}')),
-      );
+    } catch (_) {
+      // L'esito dettagliato viene mostrato nel banner persistente del tab Repo.
     }
+  }
+
+  Future<void> _confirmDeleteBranch(String branchName) async {
+    final target = branchName.trim();
+    if (target.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Elimina branch'),
+        content: Text(
+          'Vuoi davvero eliminare definitivamente il branch "$target" dal repository remoto?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('OK, elimina'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    try {
+      await ref
+          .read(repoExplorerControllerProvider.notifier)
+          .deleteBranch(branchName: target);
+    } catch (_) {
+      // L'errore dettagliato viene mostrato nel banner persistente del tab Repo.
+    }
+  }
+
+  Future<void> _openFileInDedicatedEditor(String path) {
+    return ref
+        .read(repoExplorerControllerProvider.notifier)
+        .openFileInEditor(path);
   }
 
   Future<void> _promptNewFile() async {
@@ -810,13 +996,23 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
       controller.dispose();
     });
     if (!mounted || path == null || path.trim().isEmpty) return;
-    ref.read(repoExplorerControllerProvider.notifier).createDraftFile(path);
+    final controller2 = ref.read(repoExplorerControllerProvider.notifier);
+    controller2.createDraftFile(path);
+    final updated = ref.read(repoExplorerControllerProvider);
+    final createdPath = updated.selectedFilePath ?? path.trim();
+    ref.read(editorControllerProvider.notifier).openRepoFile(
+          path: createdPath,
+          content: updated.stagedFiles[createdPath] ?? '',
+          isNewFile: true,
+        );
+    ref.read(selectedTabProvider.notifier).set(AppTabIndex.editor);
   }
 
   void _openWorkflowSheet(RepoExplorerState state) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => WorkflowRunnerSheet(
         workflows: state.workflows,
         branches: state.branches,
@@ -831,6 +1027,9 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
                   branch: branch,
                   inputs: inputs,
                 ),
+        onLoadRuns: ({branch}) => ref
+            .read(repoExplorerControllerProvider.notifier)
+            .listWorkflowRuns(branch: branch),
       ),
     );
   }
@@ -843,7 +1042,6 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
 
     final state = ref.watch(repoExplorerControllerProvider);
     final controller = ref.read(repoExplorerControllerProvider.notifier);
-    final isWide = MediaQuery.sizeOf(context).width >= 1000;
     final missingBootstrap = SyncRepoMapBootstrap.missingPaths(state.tree);
 
     final dropdownValue =
@@ -907,6 +1105,18 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
                       : () => _promptNewBranch(state.selectedBranch),
                   icon: const Icon(Icons.call_split),
                   label: const Text('Nuovo branch'),
+                ),
+                IconButton(
+                  tooltip: 'Elimina branch "${state.selectedBranch}"',
+                  onPressed: (state.isLoading || state.branches.length <= 1)
+                      ? null
+                      : () => _confirmDeleteBranch(state.selectedBranch),
+                  icon: Icon(
+                    Icons.delete_outline,
+                    color: (state.isLoading || state.branches.length <= 1)
+                        ? null
+                        : Theme.of(context).colorScheme.error,
+                  ),
                 ),
                 SizedBox(
                   width: 240,
@@ -1031,7 +1241,42 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
                 ),
               ),
             ),
-          if (state.lastPushSummary != null)
+          if (state.branchBanner != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Material(
+                color: state.branchBannerIsError
+                    ? Theme.of(context).colorScheme.errorContainer
+                    : Theme.of(context).colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(
+                    state.branchBannerIsError
+                        ? Icons.error_outline
+                        : Icons.check_circle_outline,
+                    color: state.branchBannerIsError
+                        ? Theme.of(context).colorScheme.onErrorContainer
+                        : Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                  title: Text(
+                    state.branchBanner!,
+                    style: TextStyle(
+                      color: state.branchBannerIsError
+                          ? Theme.of(context).colorScheme.onErrorContainer
+                          : Theme.of(context).colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Chiudi messaggio',
+                    onPressed: controller.clearBranchBanner,
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ),
+              ),
+            ),
+          if (state.lastPushSummary != null && state.branchBanner == null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Text(
@@ -1054,141 +1299,16 @@ class _RepoExplorerViewState extends ConsumerState<RepoExplorerView> {
             ),
           const Divider(height: 1),
           Expanded(
-            child: isWide
-                ? Row(
-                    children: [
-                      SizedBox(
-                        width: 380,
-                        child: _TreeStagedAndCommitsPanel(
-                          state: state,
-                          repoPaths: repoPaths,
-                          onSelectFile: controller.openFile,
-                          onRemoveDraft: controller.removeDraft,
-                          onMarkDelete: controller.markFileForDeletion,
-                        ),
-                      ),
-                      const VerticalDivider(width: 1),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: _EditorArea(
-                              state: state, controller: controller),
-                        ),
-                      ),
-                    ],
-                  )
-                : DefaultTabController(
-                    length: 2,
-                    child: Column(
-                      children: [
-                        const TabBar(
-                          tabs: [
-                            Tab(text: 'Albero & Confermati'),
-                            Tab(text: 'Editor File'),
-                          ],
-                        ),
-                        Expanded(
-                          child: TabBarView(
-                            children: [
-                              _TreeStagedAndCommitsPanel(
-                                state: state,
-                                repoPaths: repoPaths,
-                                onSelectFile: (path) {
-                                  controller.openFile(path);
-                                },
-                                onRemoveDraft: controller.removeDraft,
-                                onMarkDelete: controller.markFileForDeletion,
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: _EditorArea(
-                                  state: state,
-                                  controller: controller,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+            child: _TreeStagedAndCommitsPanel(
+              state: state,
+              repoPaths: repoPaths,
+              onSelectFile: _openFileInDedicatedEditor,
+              onRemoveDraft: controller.removeDraft,
+              onMarkDelete: controller.markFileForDeletion,
+            ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _EditorArea extends StatelessWidget {
-  final RepoExplorerState state;
-  final RepoExplorerController controller;
-
-  const _EditorArea({required this.state, required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    if (state.isLoadingFile) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (state.selectedFilePath == null) {
-      return const Center(
-        child: Text(
-          'Seleziona un file o crea un nuovo file per aprirlo nell\'editor.',
-        ),
-      );
-    }
-
-    final path = state.selectedFilePath!;
-    final kind = state.draftKindFor(path);
-    final isNew = kind == DraftChangeKind.added || state.selectedIsNewFile;
-    final isConfirmed = state.isConfirmed(path);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (kind != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Chip(
-                  backgroundColor:
-                      _draftColor(context, kind).withValues(alpha: 0.14),
-                  side: BorderSide(color: _draftColor(context, kind)),
-                  label: Text(
-                    '${_draftLabel(kind)} · ${isConfirmed ? "CONFERMATO IN COMMIT" : "BOZZA NON CONFERMATA"}',
-                    style: TextStyle(
-                      color: _draftColor(context, kind),
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: () => controller.removeDraft(path),
-                  icon: const Icon(Icons.undo, size: 18),
-                  label: const Text('Annulla bozza'),
-                ),
-              ],
-            ),
-          ),
-        Expanded(
-          child: RepoFileEditor(
-            path: path,
-            initialContent:
-                state.stagedFiles[path] ?? state.selectedFileContent ?? '',
-            isNewFile: isNew,
-            onConfirmDraft: (content) {
-              controller.confirmDraftFile(path, content, isNew: isNew);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Confermato e aggiunto alla lista commit: $path'),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
     );
   }
 }

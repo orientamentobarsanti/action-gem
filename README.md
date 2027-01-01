@@ -107,6 +107,10 @@ lib/
 │   │    └── code_preview.dart
 │   │    └── repo_file_editor.dart
 |   └── utils/
+│       ├── external_url_opener.dart
+│       ├── external_url_opener_io.dart
+│       ├── external_url_opener_stub.dart
+│       ├── external_url_opener_web.dart
 │       ├── file_downloader_io.dart
 │       └── file_downloader_stub.dart
 │       └── file_downloader_web.dart
@@ -116,6 +120,8 @@ lib/
     │   ├── models/app_settings.dart
     │   ├── data/settings_repository.dart
     │   └── presentation/settings_page.dart
+    ├── editor/
+    │   └── presentation/editor_page.dart
     ├── github_repo/
     │   ├── models/repo_models.dart
     │   ├── data/{github_api_client.dart,descriptor_parser.dart, sync_repo_map_bootstrap.dart}
@@ -133,6 +139,7 @@ scripts/
 └── enrich_repo_map.py
 └── generate_repo_map.py
 test/
+├── code_integrity_test.dart
 ├── descriptor_parser_test.dart
 ├── error_mapper_test.dart
 └── ai_router_service_test.dart
@@ -285,11 +292,12 @@ Pipeline CI/CD completa (.github/workflows/build-release.yml):
 ## <a id="todo"></a>✅ TO DO
 
 - [ ] Menu sandbox per vedere progetti web
+- [x] Aggiunta editor in tab indipendente 
 - [x] Più iterazioni su file chiesti a chat IA
 - [x] Aggiungere icona app
 - [x] Riduzione peso apk
 - [x] Cambio nome visualizzato app e modelli gemini predefiniti
-- [x] testati repo explorer con aggiunta editor e download file multipiattaforma
+- [x] Download file multipiattaforma
 - [x] testati review commit con AI con aggiunta editor 
 
 

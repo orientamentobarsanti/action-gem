@@ -85,7 +85,11 @@ class AiProposedFileChange {
             ? AiChangeAction.create
             : AiChangeAction.modify;
 
-    final content = (json['content'] ?? json['code'] ?? '').toString();
+    final rawContent = (json['content'] ?? json['code'] ?? '').toString();
+    final content = CodeIntegrityValidator.stripWrappingCodeFence(
+      rawContent,
+      path: path,
+    );
     final reason =
         (json['reason'] ?? json['explanation'] ?? '').toString().trim();
 
@@ -172,7 +176,7 @@ class JsonPayloadExtractor {
     final candidates = <String>[
       trimmed,
       _stripMarkdownFences(trimmed),
-      _extractBraceSlice(trimmed),
+      _extractBalancedObjectSlice(trimmed),
     ];
 
     for (final candidate in candidates) {
@@ -196,20 +200,305 @@ class JsonPayloadExtractor {
       userMessage: 'Impossibile estrarre un oggetto JSON valido dalla risposta AI.',
       suggestion:
           'Il modello potrebbe aver troncato l\'output per limiti di token.',
+      isRetryable: true,
     );
   }
 
   static String _stripMarkdownFences(String text) {
     final fenceRegex =
-        RegExp(r'^```(?:json)?\s*([\s\S]*?)\s*```$', multiLine: true);
+        RegExp(r'```(?:json)?\s*([\s\S]*?)\s*```', caseSensitive: false);
     final match = fenceRegex.firstMatch(text);
     return match?.group(1)?.trim() ?? text;
   }
 
-  static String _extractBraceSlice(String text) {
+  static String _extractBalancedObjectSlice(String text) {
     final start = text.indexOf('{');
+    if (start == -1) return '';
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+
+    for (var i = start; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == r'\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) {
+          return text.substring(start, i + 1);
+        }
+      }
+    }
+
     final end = text.lastIndexOf('}');
-    if (start == -1 || end == -1 || end <= start) return '';
+    if (end <= start) return '';
     return text.substring(start, end + 1);
+  }
+}
+
+class CodeIntegrityValidator {
+  const CodeIntegrityValidator._();
+
+  static const Set<String> _braceLanguages = {
+    '.dart',
+    '.js',
+    '.jsx',
+    '.ts',
+    '.tsx',
+    '.kt',
+    '.kts',
+    '.java',
+    '.c',
+    '.cc',
+    '.cpp',
+    '.h',
+    '.hpp',
+    '.cs',
+    '.go',
+    '.swift',
+    '.css',
+    '.scss',
+  };
+
+  static const Set<String> _markdownExtensions = {
+    '.md',
+    '.markdown',
+    '.mdx',
+  };
+
+  static String _extensionOf(String path) {
+    final name = path.split('/').last.split('\\').last.toLowerCase();
+    final dot = name.lastIndexOf('.');
+    if (dot == -1) return '';
+    return name.substring(dot);
+  }
+
+  static String stripWrappingCodeFence(String content, {required String path}) {
+    final ext = _extensionOf(path);
+    if (_markdownExtensions.contains(ext)) return content;
+
+    final trimmed = content.trim();
+    if (!trimmed.startsWith('```') || !trimmed.endsWith('```')) {
+      return content;
+    }
+    final firstNewline = trimmed.indexOf('\n');
+    final lastFence = trimmed.lastIndexOf('```');
+    if (firstNewline == -1 || lastFence <= firstNewline) {
+      return content;
+    }
+    final opener = trimmed.substring(0, firstNewline).trim();
+    if (!RegExp(r'^```[a-zA-Z0-9_+-]*$').hasMatch(opener)) {
+      return content;
+    }
+    return trimmed.substring(firstNewline + 1, lastFence).trimRight();
+  }
+
+  static List<String> validateFile({
+    required String path,
+    required String content,
+  }) {
+    final ext = _extensionOf(path);
+    final trimmed = content.trim();
+    if (trimmed.isEmpty) {
+      return ['contenuto vuoto'];
+    }
+
+    if (ext == '.json') {
+      try {
+        jsonDecode(trimmed);
+        return const [];
+      } catch (e) {
+        return ['JSON non valido: $e'];
+      }
+    }
+
+    if (!_braceLanguages.contains(ext)) {
+      return const [];
+    }
+
+    return _checkBalancedDelimiters(content, isDart: ext == '.dart');
+  }
+
+  static List<String> _checkBalancedDelimiters(
+    String source, {
+    required bool isDart,
+  }) {
+    final issues = <String>[];
+    final stack = <String>[];
+    // Tracks quote state and brace depth when entering Dart string interpolation `${...}`.
+    final interpStack = <({String quote, bool triple, int braceDepth})>[];
+
+    var i = 0;
+    final len = source.length;
+    var inLineComment = false;
+    var inBlockComment = false;
+    String? stringQuote; // "'" or '"'
+    var isTripleString = false;
+    var isRawString = false;
+
+    while (i < len) {
+      final ch = source[i];
+      final next = i + 1 < len ? source[i + 1] : '';
+
+      if (inLineComment) {
+        if (ch == '\n') inLineComment = false;
+        i++;
+        continue;
+      }
+
+      if (inBlockComment) {
+        if (ch == '*' && next == '/') {
+          inBlockComment = false;
+          i += 2;
+          continue;
+        }
+        i++;
+        continue;
+      }
+
+      if (stringQuote != null) {
+        if (!isRawString && ch == r'\') {
+          i += 2;
+          continue;
+        }
+        if (isDart && !isRawString && ch == r'$' && next == '{') {
+          interpStack.add((
+            quote: stringQuote,
+            triple: isTripleString,
+            braceDepth: stack.length,
+          ));
+          stack.add('{');
+          stringQuote = null;
+          isTripleString = false;
+          isRawString = false;
+          i += 2;
+          continue;
+        }
+        if (isTripleString) {
+          if (i + 2 < len &&
+              ch == stringQuote &&
+              source[i + 1] == stringQuote &&
+              source[i + 2] == stringQuote) {
+            stringQuote = null;
+            isTripleString = false;
+            isRawString = false;
+            i += 3;
+            continue;
+          }
+        } else if (ch == stringQuote) {
+          stringQuote = null;
+          isRawString = false;
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      }
+
+      if (ch == '/' && next == '/') {
+        inLineComment = true;
+        i += 2;
+        continue;
+      }
+      if (ch == '/' && next == '*') {
+        inBlockComment = true;
+        i += 2;
+        continue;
+      }
+
+      // Raw string prefix in Dart: r'...' / r"..." / r'''...''' / r"""..."""
+      if (isDart && ch == 'r' && (next == "'" || next == '"')) {
+        final prev = i > 0 ? source[i - 1] : '';
+        final isIdentPrev = prev.isNotEmpty &&
+            RegExp(r'[a-zA-Z0-9_$]').hasMatch(prev);
+        if (!isIdentPrev) {
+          final isTriple = i + 3 < len &&
+              source[i + 2] == next &&
+              source[i + 3] == next;
+          stringQuote = next;
+          isTripleString = isTriple;
+          isRawString = true;
+          i += isTriple ? 4 : 2;
+          continue;
+        }
+      }
+
+      if (ch == "'" || ch == '"') {
+        final isTriple = i + 2 < len && source[i + 1] == ch && source[i + 2] == ch;
+        stringQuote = ch;
+        isTripleString = isTriple;
+        isRawString = false;
+        i += isTriple ? 3 : 1;
+        continue;
+      }
+
+      if (ch == '(' || ch == '{' || ch == '[') {
+        stack.add(ch);
+      } else if (ch == ')' || ch == '}' || ch == ']') {
+        final expected = ch == ')'
+            ? '('
+            : ch == '}'
+                ? '{'
+                : '[';
+        if (stack.isEmpty || stack.last != expected) {
+          issues.add('parentesi "$ch" non bilanciata');
+          break;
+        }
+        stack.removeLast();
+        if (ch == '}' &&
+            interpStack.isNotEmpty &&
+            stack.length == interpStack.last.braceDepth) {
+          final restored = interpStack.removeLast();
+          stringQuote = restored.quote;
+          isTripleString = restored.triple;
+          isRawString = false;
+        }
+      }
+
+      i++;
+    }
+
+    if (inBlockComment) {
+      issues.add('commento /* non chiuso (possibile troncamento)');
+    }
+    if (stringQuote != null) {
+      issues.add('stringa ($stringQuote) non chiusa (possibile troncamento)');
+    }
+    if (stack.isNotEmpty) {
+      issues.add(
+        'delimitatori non chiusi: ${stack.reversed.take(5).join(" ")} '
+        '(possibile troncamento)',
+      );
+    }
+
+    return issues;
+  }
+
+  static List<String> validateChanges(List<AiProposedFileChange> changes) {
+    final errors = <String>[];
+    for (final change in changes) {
+      final fileIssues = validateFile(
+        path: change.path,
+        content: change.content,
+      );
+      if (fileIssues.isNotEmpty) {
+        errors.add('${change.path}: ${fileIssues.join(", ")}');
+      }
+    }
+    return errors;
   }
 }

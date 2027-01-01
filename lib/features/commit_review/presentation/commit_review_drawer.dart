@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:action_gem/app.dart';
 import 'package:action_gem/core/errors/app_exception.dart';
 import 'package:action_gem/core/errors/error_mapper.dart';
 import 'package:action_gem/features/ai_orchestrator/models/ai_fix_plan.dart';
-import 'package:action_gem/features/fix_chat/presentation/fix_chat_panel.dart';
+import 'package:action_gem/features/editor/presentation/editor_page.dart';
 import 'package:action_gem/features/github_repo/data/github_api_client.dart';
 import 'package:action_gem/features/github_repo/presentation/repo_explorer_view.dart';
 import 'package:action_gem/features/settings/presentation/settings_page.dart';
 import 'package:action_gem/shared/widgets/error_banner.dart';
-import 'package:action_gem/shared/widgets/repo_file_editor.dart';
 
 import '../models/pending_change.dart';
 
@@ -80,47 +80,9 @@ class CommitReviewState {
   }
 }
 
-AiFixGenerationResult? _extractLatestResult(Object? state) {
-  if (state == null) return null;
-  try {
-    final dynamic dyn = state;
-    final candidate = dyn.latestResult;
-    if (candidate is AiFixGenerationResult) return candidate;
-  } catch (_) {}
-  return null;
-}
-
-int _extractRevision(Object? state) {
-  if (state == null) return 0;
-  try {
-    final dynamic dyn = state;
-    final candidate = dyn.generationRevision;
-    if (candidate is int) return candidate;
-  } catch (_) {}
-  return 0;
-}
-
 class CommitReviewController extends Notifier<CommitReviewState> {
   @override
-  CommitReviewState build() {
-    ref.listen<Object?>(fixChatControllerProvider, (prev, next) {
-      final res = _extractLatestResult(next);
-      final prevRes = _extractLatestResult(prev);
-      final rev = _extractRevision(next);
-      final prevRev = _extractRevision(prev);
-      if (res != null && (res != prevRes || rev != prevRev)) {
-        loadFromAiResult(res);
-      }
-    });
-
-    final initialFix =
-        _extractLatestResult(ref.read(fixChatControllerProvider));
-    if (initialFix != null) {
-      return _stateFromAiResult(initialFix);
-    }
-
-    return const CommitReviewState();
-  }
+  CommitReviewState build() => const CommitReviewState();
 
   CommitReviewState _stateFromAiResult(AiFixGenerationResult result) {
     final mapped = result.changes
@@ -402,11 +364,18 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
     }
     final dropdownValue = currentBranch.isEmpty ? null : currentBranch;
 
-    final active = state.activeChange;
-    final activeIndex = state.changes.isEmpty
-        ? 0
-        : state.activePreviewIndex.clamp(0, state.changes.length - 1);
-    final isWide = MediaQuery.sizeOf(context).width >= 960 && !widget.isDrawer;
+    void openChangeInEditor(int index) {
+      if (index < 0 || index >= state.changes.length) return;
+      controller.selectPreview(index);
+      ref.read(editorControllerProvider.notifier).openCommitReviewChange(
+            index: index,
+            change: state.changes[index],
+          );
+      if (widget.isDrawer && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      ref.read(selectedTabProvider.notifier).set(AppTabIndex.editor);
+    }
 
     final body = SafeArea(
       child: Column(
@@ -566,96 +535,16 @@ class _CommitReviewDrawerState extends ConsumerState<CommitReviewDrawer> {
                       padding: EdgeInsets.all(24),
                       child: Text(
                         'Nessun file in Commit AI Fix.\n'
-                        'Genera una fix in Fix Chat per modificarla e confermarla qui.',
+                        'Genera una fix in Fix Chat e tocca un file per aprirlo nell\'Editor dedicato.',
                         textAlign: TextAlign.center,
                       ),
                     ),
                   )
-                : isWide
-                    ? Row(
-                        children: [
-                          SizedBox(
-                            width: 340,
-                            child: _ChangesList(
-                              state: state,
-                              onSelect: controller.selectPreview,
-                              onToggle: controller.toggleChange,
-                            ),
-                          ),
-                          const VerticalDivider(width: 1),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: _ChangeEditorPreview(
-                                change: active,
-                                isConfirmed: active != null &&
-                                    state.isConfirmed(active.path),
-                                onConfirm: (content) {
-                                  controller.confirmChangeAt(
-                                      activeIndex, content);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'AI Fix confermato: ${active!.path}',
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : DefaultTabController(
-                        length: 2,
-                        child: Column(
-                          children: [
-                            TabBar(
-                              tabs: [
-                                Tab(text: 'File (${state.changes.length})'),
-                                const Tab(text: 'Editor'),
-                              ],
-                            ),
-                            Expanded(
-                              child: TabBarView(
-                                children: [
-                                  Builder(
-                                    builder: (tabCtx) => _ChangesList(
-                                      state: state,
-                                      onSelect: (index) {
-                                        controller.selectPreview(index);
-                                        DefaultTabController.of(tabCtx)
-                                            .animateTo(1);
-                                      },
-                                      onToggle: controller.toggleChange,
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: _ChangeEditorPreview(
-                                      change: active,
-                                      isConfirmed: active != null &&
-                                          state.isConfirmed(active.path),
-                                      onConfirm: (content) {
-                                        controller.confirmChangeAt(
-                                            activeIndex, content);
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'AI Fix confermato: ${active!.path}',
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                : _ChangesList(
+                    state: state,
+                    onSelect: openChangeInEditor,
+                    onToggle: controller.toggleChange,
+                  ),
           ),
         ],
       ),
@@ -706,12 +595,20 @@ class _ChangesList extends StatelessWidget {
           ),
           title: InkWell(
             onTap: () => onSelect(index),
-            child: Text(item.path, overflow: TextOverflow.ellipsis),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(item.path, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.open_in_new, size: 15),
+              ],
+            ),
           ),
           subtitle: Text(
             confirmed
                 ? 'Confermato • ${item.reason.isEmpty ? "Pronto per push" : item.reason}'
-                : 'Da confermare nell\'editor',
+                : 'Tocca per aprire e confermare nell\'Editor',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -723,66 +620,6 @@ class _ChangesList extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _ChangeEditorPreview extends StatelessWidget {
-  final PendingChange? change;
-  final bool isConfirmed;
-  final ValueChanged<String> onConfirm;
-
-  const _ChangeEditorPreview({
-    required this.change,
-    required this.isConfirmed,
-    required this.onConfirm,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final current = change;
-    if (current == null) {
-      return const Center(
-        child: Text('Seleziona un file per aprirlo nell\'editor.'),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Row(
-            children: [
-              Chip(
-                label: Text(
-                  isConfirmed ? 'CONFERMATO AI FIX' : 'BOZZA AI DA CONFERMARE',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-              if (current.reason.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    current.reason,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        Expanded(
-          child: RepoFileEditor(
-            path: current.path,
-            initialContent: current.content,
-            isNewFile: current.isNewFile,
-            onConfirmDraft: onConfirm,
-          ),
-        ),
-      ],
     );
   }
 }

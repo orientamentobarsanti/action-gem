@@ -4,14 +4,26 @@ class AdaptiveNavItem {
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+  final int? badgeCount;
   final WidgetBuilder builder;
 
   const AdaptiveNavItem({
     required this.label,
     required this.icon,
     required this.selectedIcon,
+    this.badgeCount,
     required this.builder,
   });
+
+  Widget _buildIcon(IconData iconData) {
+    final count = badgeCount;
+    final iconWidget = Icon(iconData);
+    if (count == null || count <= 0) return iconWidget;
+    return Badge(
+      label: Text(count > 99 ? '99+' : '$count'),
+      child: iconWidget,
+    );
+  }
 }
 
 class AdaptiveScaffold extends StatelessWidget {
@@ -55,8 +67,8 @@ class AdaptiveScaffold extends StatelessWidget {
               destinations: items
                   .map(
                     (item) => NavigationRailDestination(
-                      icon: Icon(item.icon),
-                      selectedIcon: Icon(item.selectedIcon),
+                      icon: item._buildIcon(item.icon),
+                      selectedIcon: item._buildIcon(item.selectedIcon),
                       label: Text(item.label),
                     ),
                   )
@@ -92,8 +104,8 @@ class AdaptiveScaffold extends StatelessWidget {
         destinations: items
             .map(
               (item) => NavigationDestination(
-                icon: Icon(item.icon),
-                selectedIcon: Icon(item.selectedIcon),
+                icon: item._buildIcon(item.icon),
+                selectedIcon: item._buildIcon(item.selectedIcon),
                 label: item.label,
               ),
             )

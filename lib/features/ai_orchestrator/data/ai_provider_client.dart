@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 import 'package:action_gem/core/errors/app_exception.dart';
@@ -83,7 +85,7 @@ class GeminiProviderClient implements AiProviderClient {
         },
       );
 
-      final data = response.data ?? const <String, dynamic>{};
+      final data = _asJsonMap(response.data);
       final candidates =
           (data['candidates'] as List<dynamic>? ?? const <dynamic>[]);
       if (candidates.isEmpty) {
@@ -95,15 +97,15 @@ class GeminiProviderClient implements AiProviderClient {
         );
       }
 
-      final first = candidates.first as Map<String, dynamic>;
-      final finishReason = (first['finishReason'] as String? ?? '').toUpperCase();
-      final content = first['content'] as Map<String, dynamic>? ??
-          const <String, dynamic>{};
+      final first = _asJsonMap(candidates.first);
+      final finishReason =
+          (first['finishReason'] as String? ?? '').toUpperCase();
+      final content = _asJsonMap(first['content']);
       final parts = (content['parts'] as List<dynamic>? ?? const <dynamic>[]);
       final text = parts
-          .whereType()
-         .map<String>((p) => p['text'] as String? ?? '')
-          .join('\n')
+          .whereType<Map>()
+          .map<String>((p) => p['text']?.toString() ?? '')
+          .join('')
           .trim();
 
       if (finishReason == 'MAX_TOKENS') {
@@ -133,6 +135,21 @@ class GeminiProviderClient implements AiProviderClient {
       throw ErrorMapper.map(e, st);
     }
   }
+}
+
+Map<String, dynamic> _asJsonMap(dynamic raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) {
+    return raw.map((k, v) => MapEntry(k.toString(), v));
+  }
+  if (raw is String && raw.trim().isNotEmpty) {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) {
+      return decoded.map((k, v) => MapEntry(k.toString(), v));
+    }
+  }
+  return const <String, dynamic>{};
 }
 
 class OpenAiProviderClient implements AiProviderClient {
@@ -186,7 +203,7 @@ class OpenAiProviderClient implements AiProviderClient {
         },
       );
 
-      final data = response.data ?? const <String, dynamic>{};
+      final data = _asJsonMap(response.data);
       final choices =
           (data['choices'] as List<dynamic>? ?? const <dynamic>[]);
       if (choices.isEmpty) {
@@ -198,11 +215,11 @@ class OpenAiProviderClient implements AiProviderClient {
         );
       }
 
-      final first = choices.first as Map<String, dynamic>;
-      final finishReason = (first['finish_reason'] as String? ?? '').toLowerCase();
-      final message = first['message'] as Map<String, dynamic>? ??
-          const <String, dynamic>{};
-      final text = (message['content'] as String? ?? '').trim();
+      final first = _asJsonMap(choices.first);
+      final finishReason =
+          (first['finish_reason'] as String? ?? '').toLowerCase();
+      final message = _asJsonMap(first['message']);
+      final text = (message['content']?.toString() ?? '').trim();
 
       if (finishReason == 'length') {
         throw AppException(
@@ -281,15 +298,15 @@ class AnthropicProviderClient implements AiProviderClient {
         },
       );
 
-      final data = response.data ?? const <String, dynamic>{};
+      final data = _asJsonMap(response.data);
       final stopReason = (data['stop_reason'] as String? ?? '').toLowerCase();
       final content =
           (data['content'] as List<dynamic>? ?? const <dynamic>[]);
       final text = content
-          .whereType()
+          .whereType<Map>()
           .where((b) => b['type'] == 'text')
-          .map<String>((b) => b['text'] as String? ?? '')
-          .join('\n')
+          .map<String>((b) => b['text']?.toString() ?? '')
+          .join('')
           .trim();
 
       if (stopReason == 'max_tokens') {

@@ -145,6 +145,90 @@ class WorkflowFile {
   }
 }
 
+class WorkflowRunInfo {
+  final int id;
+  final String name;
+  final String displayTitle;
+  final String status;
+  final String? conclusion;
+  final String headBranch;
+  final String htmlUrl;
+  final int runNumber;
+  final String event;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  const WorkflowRunInfo({
+    required this.id,
+    required this.name,
+    this.displayTitle = '',
+    required this.status,
+    this.conclusion,
+    required this.headBranch,
+    required this.htmlUrl,
+    this.runNumber = 0,
+    this.event = '',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  bool get isInProgress {
+    final s = status.toLowerCase();
+    return s == 'in_progress' ||
+        s == 'queued' ||
+        s == 'waiting' ||
+        s == 'requested' ||
+        s == 'pending';
+  }
+
+  bool get isSuccess => (conclusion ?? '').toLowerCase() == 'success';
+
+  bool get isFailure {
+    final c = (conclusion ?? '').toLowerCase();
+    return c == 'failure' || c == 'timed_out' || c == 'action_required';
+  }
+
+  String get statusLabel {
+    if (isInProgress) {
+      return status.toLowerCase() == 'queued' ? 'In coda' : 'In esecuzione';
+    }
+    switch ((conclusion ?? status).toLowerCase()) {
+      case 'success':
+        return 'Successo';
+      case 'failure':
+        return 'Fallito';
+      case 'cancelled':
+        return 'Annullato';
+      case 'timed_out':
+        return 'Timeout';
+      case 'skipped':
+        return 'Saltato';
+      case 'action_required':
+        return 'Azione richiesta';
+      default:
+        return conclusion?.isNotEmpty == true ? conclusion! : status;
+    }
+  }
+
+  factory WorkflowRunInfo.fromJson(Map<String, dynamic> json) {
+    final rawCreated = json['created_at']?.toString();
+    final rawUpdated = json['updated_at']?.toString();
+    return WorkflowRunInfo(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: json['name']?.toString() ?? 'Workflow',
+      displayTitle: json['display_title']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'unknown',
+      conclusion: json['conclusion']?.toString(),
+      headBranch: json['head_branch']?.toString() ?? '',
+      htmlUrl: json['html_url']?.toString() ?? '',
+      runNumber: (json['run_number'] as num?)?.toInt() ?? 0,
+      event: json['event']?.toString() ?? '',
+      createdAt: rawCreated != null ? DateTime.tryParse(rawCreated) : null,
+      updatedAt: rawUpdated != null ? DateTime.tryParse(rawUpdated) : null,
+    );
+  }
+}
+
 class DescriptorFileMapping {
   final String path;
   final String role;

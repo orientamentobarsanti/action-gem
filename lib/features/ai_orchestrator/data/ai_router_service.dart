@@ -89,17 +89,20 @@ Contesto repository (${settings.owner}/${settings.repo}@${settings.branch}):
 $descriptorSummary
 ''';
 
-    final routed = await _executeWithFallback(
+    final routed = await _executeWithFallback<AiFileSelectionPlan>(
       settings: settings,
       secrets: secrets,
       systemPrompt: systemPrompt,
       userPrompt: userPrompt,
       maxOutputTokens: 2048,
       temperature: 0.1,
+      parser: (rawText, _) {
+        final jsonMap = JsonPayloadExtractor.parseObject(rawText);
+        return AiFileSelectionPlan.fromJson(jsonMap);
+      },
     );
 
-    final jsonMap = JsonPayloadExtractor.parseObject(routed.rawText);
-    return AiFileSelectionPlan.fromJson(jsonMap);
+    return routed;
   }
 
   Future<AiFixGenerationResult> generateFixChanges({
@@ -112,7 +115,10 @@ $descriptorSummary
   }) async {
     const systemPrompt = '''
 Sei un ingegnere senior. Genera le modifiche complete ai file richiesti e, se necessario, nuovi file.
-Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questo schema:
+Regole obbligatorie:
+- Restituisci SEMPRE il contenuto completo e sintatticamente valido di ogni file (nessun troncamento, nessuna ellissi "...", parentesi (), {}, [] bilanciate, punti e virgola ";" completi).
+- Non avvolgere il campo "content" in fence Markdown (niente ```).
+- Rispondi ESCLUSIVAMENTE con un oggetto JSON valido con questo schema:
 {
   "commit_message": "fix: descrizione sintetica",
   "summary": "riassunto delle modifiche",
@@ -154,26 +160,43 @@ Contenuto file:
 $filesBlock
 ''';
 
-    final routed = await _executeWithFallback(
+    return _executeWithFallback<AiFixGenerationResult>(
       settings: settings,
       secrets: secrets,
       systemPrompt: systemPrompt,
       userPrompt: userPrompt,
       maxOutputTokens: 8192,
       temperature: 0.2,
+      parser: (rawText, modelUsed) {
+        final jsonMap = JsonPayloadExtractor.parseObject(rawText);
+        final result =
+            AiFixGenerationResult.fromJson(jsonMap, modelUsed: modelUsed);
+        final integrityErrors =
+            CodeIntegrityValidator.validateChanges(result.changes);
+        if (integrityErrors.isNotEmpty) {
+          throw AppException(
+            category: AppErrorCategory.parsing,
+            code: 'AI_INCOMPLETE_CODE',
+            userMessage:
+                'Codice AI incompleto o non valido: ${integrityErrors.join(" | ")}',
+            suggestion:
+                'Riprova con meno file per richiesta o usa un modello di fallback.',
+            isRetryable: true,
+          );
+        }
+        return result;
+      },
     );
-
-    final jsonMap = JsonPayloadExtractor.parseObject(routed.rawText);
-    return AiFixGenerationResult.fromJson(jsonMap, modelUsed: routed.modelUsed);
   }
 
-  Future<({String rawText, String modelUsed})> _executeWithFallback({
+  Future<T> _executeWithFallback<T>({
     required AppSettings settings,
     required SecretsBundle secrets,
     required String systemPrompt,
     required String userPrompt,
     required int maxOutputTokens,
     required double temperature,
+    required T Function(String rawText, String modelUsed) parser,
   }) async {
     _lastLogs.clear();
 
@@ -240,10 +263,11 @@ $filesBlock
           apiKey: apiKey,
         );
 
+        final parsed = parser(rawText, route.qualifiedName);
         _lastLogs.add(
           AiRouteAttemptLog(model: route.qualifiedName, succeeded: true),
         );
-        return (rawText: rawText, modelUsed: route.qualifiedName);
+        return parsed;
       } catch (e, st) {
         final rawEx = ErrorMapper.fromAny(
           e,

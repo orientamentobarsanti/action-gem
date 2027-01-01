@@ -141,6 +141,32 @@ class GithubApiClient {
     }
   }
 
+  Future<void> deleteBranch({
+    required String owner,
+    required String repo,
+    required String token,
+    required String branch,
+  }) async {
+    _validateRepo(owner, repo);
+    final target = branch.trim().replaceFirst(RegExp(r'^refs/heads/'), '');
+    if (target.isEmpty) {
+      throw const AppException(
+        code: 'INVALID_BRANCH_NAME',
+        category: AppErrorCategory.validation,
+        userMessage: 'Nome branch da eliminare non valido.',
+      );
+    }
+
+    try {
+      await _dio.delete<void>(
+        '/repos/$owner/$repo/git/refs/heads/$target',
+        options: _authOptions(token),
+      );
+    } catch (e, st) {
+      throw ErrorMapper.map(e, st);
+    }
+  }
+
   Future<List<CommitInfo>> listCommits({
     required String owner,
     required String repo,
@@ -357,6 +383,38 @@ class GithubApiClient {
         },
         options: _authOptions(token),
       );
+    } catch (e, st) {
+      throw ErrorMapper.map(e, st);
+    }
+  }
+
+  Future<List<WorkflowRunInfo>> listWorkflowRuns({
+    required String owner,
+    required String repo,
+    required String token,
+    String? branch,
+    int perPage = 10,
+  }) async {
+    _validateRepo(owner, repo);
+    try {
+      final query = <String, dynamic>{'per_page': perPage};
+      if (branch != null && branch.trim().isNotEmpty) {
+        query['branch'] = branch.trim();
+      }
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/repos/$owner/$repo/actions/runs',
+        queryParameters: query,
+        options: _authOptions(token),
+      );
+      final data = res.data ?? const <String, dynamic>{};
+      final rawRuns =
+          data['workflow_runs'] as List<dynamic>? ?? const <dynamic>[];
+      return rawRuns
+          .whereType<Map>()
+          .map<WorkflowRunInfo>(
+            (item) => WorkflowRunInfo.fromJson(Map<String, dynamic>.from(item)),
+          )
+          .toList();
     } catch (e, st) {
       throw ErrorMapper.map(e, st);
     }

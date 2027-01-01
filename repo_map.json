@@ -19,8 +19,11 @@
       "exports": []
     },
     "android/app/src/main/kotlin/com/example/action_gem/MainActivity.kt": {
-      "role": "MainActivity dell'app android",
-      "features": [],
+      "role": "MainActivity Android con MethodChannel per salvataggio diretto in Download (MediaStore/legacy) e apertura link esterni",
+      "features": [
+        "android_downloads",
+        "external_url"
+      ],
       "exports": [
         "MainActivity"
       ]
@@ -63,13 +66,14 @@
       "exports": []
     },
     "lib/app.dart": {
-      "role": "Root MaterialApp con temi chiaro/scuro, provider condivisi e navigazione tra Repo, Fix Chat, Commit e Impostazioni",
+      "role": "Root MaterialApp con temi chiaro/scuro, provider condivisi e navigazione tra Repo, Editor, Fix Chat, Commit (con badge) e Impostazioni",
       "features": [
         "navigation",
         "theme",
         "providers"
       ],
       "exports": [
+        "AppTabIndex",
         "SelectedTabNotifier",
         "ThemeModeNotifier",
         "ActionGemApp"
@@ -170,10 +174,11 @@
       ]
     },
     "lib/features/ai_orchestrator/models/ai_fix_plan.dart": {
-      "role": "Schemi strutturati per selezione file, proposte di modifica/creazione, estrazione JSON resiliente e gestione risposte troncate",
+      "role": "Schemi strutturati per selezione file, proposte di modifica/creazione, estrazione JSON resiliente e validazione integrità codice",
       "features": [
         "ai_schema",
         "json_extraction",
+        "code_integrity_validation",
         "file_discovery_model"
       ],
       "exports": [
@@ -181,7 +186,8 @@
         "AiChangeAction",
         "AiProposedFileChange",
         "AiFixGenerationResult",
-        "JsonPayloadExtractor"
+        "JsonPayloadExtractor",
+        "CodeIntegrityValidator"
       ]
     },
     "lib/features/commit_review/models/pending_change.dart": {
@@ -205,6 +211,20 @@
       "exports": [
         "CommitReviewState",
         "CommitReviewController"
+      ]
+    },
+    "lib/features/editor/presentation/editor_page.dart": {
+      "role": "Tab Editor dedicato con deep-link da Repo Explorer e Commit Review, header contestuale e conferma modifiche in coda",
+      "features": [
+        "dedicated_editor",
+        "deep_link",
+        "draft_confirmation"
+      ],
+      "exports": [
+        "EditorSource",
+        "EditorTargetState",
+        "EditorController",
+        "EditorPage"
       ]
     },
     "lib/features/fix_chat/models/chat_message.dart": {
@@ -262,10 +282,11 @@
       ]
     },
     "lib/features/github_repo/models/repo_models.dart": {
-      "role": "DTO per branch, commit, nodi dell'albero ricorsivo, workflow GitHub Actions, input workflow_dispatch e mapping descrittore",
+      "role": "DTO per branch, commit, nodi dell'albero ricorsivo, workflow GitHub Actions, input workflow_dispatch, run recenti e mapping descrittore",
       "features": [
         "github_models",
         "workflow_inputs",
+        "workflow_runs",
         "descriptor_models"
       ],
       "exports": [
@@ -275,6 +296,7 @@
         "TreeEntry",
         "WorkflowInputSpec",
         "WorkflowFile",
+        "WorkflowRunInfo",
         "DescriptorFileMapping",
         "RepoDescriptor"
       ]
@@ -347,6 +369,45 @@
       ],
       "exports": [
         "main"
+      ]
+    },
+    "lib/shared/utils/external_url_opener.dart": {
+      "role": "Dispatcher multipiattaforma per aprire link esterni HTTPS/HTTP nel browser (Android, Windows, Web)",
+      "features": [
+        "external_url",
+        "multiplatform"
+      ],
+      "exports": [
+        "openExternalUrl"
+      ]
+    },
+    "lib/shared/utils/external_url_opener_io.dart": {
+      "role": "Implementazione IO per apertura URL esterni via MethodChannel su Android e launcher di sistema su desktop",
+      "features": [
+        "external_url",
+        "android_windows"
+      ],
+      "exports": [
+        "openExternalUrl"
+      ]
+    },
+    "lib/shared/utils/external_url_opener_stub.dart": {
+      "role": "Stub di fallback per apertura link esterni su piattaforme non supportate",
+      "features": [
+        "external_url"
+      ],
+      "exports": [
+        "openExternalUrl"
+      ]
+    },
+    "lib/shared/utils/external_url_opener_web.dart": {
+      "role": "Implementazione Web per apertura link esterni in nuova scheda tramite package:web",
+      "features": [
+        "external_url",
+        "web"
+      ],
+      "exports": [
+        "openExternalUrl"
       ]
     },
     "lib/shared/utils/file_downloader.dart": {
@@ -445,6 +506,17 @@
       "features": [
         "unit_tests",
         "ai_fallback"
+      ],
+      "exports": [
+        "main"
+      ]
+    },
+    "test/code_integrity_test.dart": {
+      "role": "Test unitari su validazione integrità codice AI, estrazione JSON e parsing stati WorkflowRunInfo",
+      "features": [
+        "unit_tests",
+        "code_integrity_validation",
+        "workflow_runs"
       ],
       "exports": [
         "main"

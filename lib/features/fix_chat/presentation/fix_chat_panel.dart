@@ -24,6 +24,7 @@ class FixChatState {
   final List<ChatMessage> messages;
   final AiFixGenerationResult? latestResult;
   final int generationRevision;
+  final String inputDraft;
   final AppException? error;
 
   const FixChatState({
@@ -31,6 +32,7 @@ class FixChatState {
     this.messages = const [],
     this.latestResult,
     this.generationRevision = 0,
+    this.inputDraft = '',
     this.error,
   });
 
@@ -45,6 +47,7 @@ class FixChatState {
     AiFixGenerationResult? latestResult,
     bool clearLatestResult = false,
     int? generationRevision,
+    String? inputDraft,
     AppException? error,
     bool clearError = false,
   }) {
@@ -54,6 +57,7 @@ class FixChatState {
       latestResult:
           clearLatestResult ? null : (latestResult ?? this.latestResult),
       generationRevision: generationRevision ?? this.generationRevision,
+      inputDraft: inputDraft ?? this.inputDraft,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -63,8 +67,13 @@ class FixChatController extends Notifier<FixChatState> {
   @override
   FixChatState build() => const FixChatState();
 
+  void setInputDraft(String value) {
+    if (state.inputDraft == value) return;
+    state = state.copyWith(inputDraft: value);
+  }
+
   void clearConversation() {
-    state = const FixChatState();
+    state = FixChatState(inputDraft: state.inputDraft);
   }
 
   Future<void> sendTask(String rawTask) async {
@@ -82,6 +91,7 @@ class FixChatController extends Notifier<FixChatState> {
     state = state.copyWith(
       phase: FixPhase.discoveringFiles,
       messages: [...state.messages, userMsg],
+      inputDraft: '',
       clearError: true,
     );
 
@@ -299,6 +309,9 @@ class FixChatController extends Notifier<FixChatState> {
       generationRevision: state.generationRevision + 1,
     );
 
+    ref
+        .read(commitReviewControllerProvider.notifier)
+        .loadFromAiResult(generation);
     ref.read(onFixGeneratedProvider)?.call(generation);
   }
 
@@ -342,8 +355,15 @@ class FixChatPanel extends ConsumerStatefulWidget {
 }
 
 class _FixChatPanelState extends ConsumerState<FixChatPanel> {
-  final _inputController = TextEditingController();
+  late final TextEditingController _inputController;
   final _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    final initialDraft = ref.read(fixChatControllerProvider).inputDraft;
+    _inputController = TextEditingController(text: initialDraft);
+  }
 
   @override
   void dispose() {
@@ -356,6 +376,7 @@ class _FixChatPanelState extends ConsumerState<FixChatPanel> {
     final text = _inputController.text;
     if (text.trim().isEmpty) return;
     _inputController.clear();
+    ref.read(fixChatControllerProvider.notifier).setInputDraft('');
     await ref.read(fixChatControllerProvider.notifier).sendTask(text);
     _scrollToBottom();
   }
@@ -489,6 +510,9 @@ class _FixChatPanelState extends ConsumerState<FixChatPanel> {
                     minLines: 1,
                     maxLines: 5,
                     enabled: !state.isBusy,
+                    onChanged: ref
+                        .read(fixChatControllerProvider.notifier)
+                        .setInputDraft,
                     decoration: const InputDecoration(
                       hintText:
                           'Es. Aggiungi validazione sul branch e crea un test...',
