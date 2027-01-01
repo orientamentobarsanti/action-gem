@@ -25,6 +25,43 @@
         "MainActivity"
       ]
     },
+    "assets/templates/sync_repo_map/enrich_repo_map.py": {
+      "role": "Script Python che usa Gemini per completare automaticamente le descrizioni dei file nel file repo_map.json.",
+      "features": [],
+      "exports": [
+        "is_quota_or_limit_error",
+        "call_with_503_retry",
+        "summarize_file",
+        "count_pending",
+        "save_map",
+        "main"
+      ]
+    },
+    "assets/templates/sync_repo_map/generate_repo_map.py": {
+      "role": "Script Python che analizza la struttura del progetto ed estrae esportazioni per generare o aggiornare repo_map.json.",
+      "features": [],
+      "exports": [
+        "should_ignore",
+        "extract_exports",
+        "infer_features",
+        "main"
+      ]
+    },
+    "assets/templates/sync_repo_map/sync-repo-map.md": {
+      "role": "Documenta il workflow GitHub Actions per generare e arricchire con l'IA la mappa del repository `repo_map.json`.",
+      "features": [],
+      "exports": []
+    },
+    "assets/templates/sync_repo_map/sync-repo-map.yml": {
+      "role": "Un workflow di GitHub Actions che genera, arricchisce opzionalmente tramite IA e aggiorna il file repo_map.json.",
+      "features": [],
+      "exports": []
+    },
+    "docs/sync-repo-map.md": {
+      "role": "Documenta il workflow GitHub Actions per generare e arricchire tramite intelligenza artificiale la mappa del repository `repo_map.json`.",
+      "features": [],
+      "exports": []
+    },
     "lib/app.dart": {
       "role": "Root MaterialApp con temi chiaro/scuro, provider condivisi e navigazione tra Repo, Fix Chat, Commit e Impostazioni",
       "features": [
@@ -33,6 +70,8 @@
         "providers"
       ],
       "exports": [
+        "SelectedTabNotifier",
+        "ThemeModeNotifier",
         "ActionGemApp"
       ]
     },
@@ -125,6 +164,7 @@
         "attempt_logs"
       ],
       "exports": [
+        "AiFailureKind",
         "AiRouteAttemptLog",
         "AiRouterService"
       ]
@@ -164,8 +204,7 @@
       ],
       "exports": [
         "CommitReviewState",
-        "CommitReviewController",
-        "CommitReviewDrawer"
+        "CommitReviewController"
       ]
     },
     "lib/features/fix_chat/models/chat_message.dart": {
@@ -189,8 +228,7 @@
       ],
       "exports": [
         "FixChatState",
-        "FixChatController",
-        "FixChatPanel"
+        "FixChatController"
       ]
     },
     "lib/features/github_repo/data/descriptor_parser.dart": {
@@ -214,6 +252,13 @@
       "exports": [
         "CommitPushResult",
         "GithubApiClient"
+      ]
+    },
+    "lib/features/github_repo/data/sync_repo_map_bootstrap.dart": {
+      "role": "Fornisce utilità per caricare i file necessari alla sincronizzazione della repo map e aggiornare il README.",
+      "features": [],
+      "exports": [
+        "SyncRepoMapBootstrap"
       ]
     },
     "lib/features/github_repo/models/repo_models.dart": {
@@ -242,9 +287,9 @@
         "commit_history"
       ],
       "exports": [
+        "DraftChangeKind",
         "RepoExplorerState",
-        "RepoExplorerController",
-        "RepoExplorerView"
+        "RepoExplorerController"
       ]
     },
     "lib/features/github_repo/presentation/workflow_runner_sheet.dart": {
@@ -294,6 +339,36 @@
         "SettingsPage"
       ]
     },
+    "lib/main.dart": {
+      "role": "Entry point dell'applicazione con inizializzazione binding e ProviderScope",
+      "features": [
+        "bootstrap",
+        "state_root"
+      ],
+      "exports": [
+        "main"
+      ]
+    },
+    "lib/shared/utils/file_downloader.dart": {
+      "role": "Fornisce una funzione per scaricare file di testo delegando l'esecuzione all'implementazione specifica della piattaforma.",
+      "features": [],
+      "exports": []
+    },
+    "lib/shared/utils/file_downloader_io.dart": {
+      "role": "Contiene una funzione che salva file di testo in locale o li condivide su dispositivi mobili.",
+      "features": [],
+      "exports": []
+    },
+    "lib/shared/utils/file_downloader_stub.dart": {
+      "role": "Definisce una funzione stub di download file che lancia un errore sulle piattaforme non supportate.",
+      "features": [],
+      "exports": []
+    },
+    "lib/shared/utils/file_downloader_web.dart": {
+      "role": "Contiene una funzione helper che permette il download di file di testo tramite il browser web.",
+      "features": [],
+      "exports": []
+    },
     "lib/shared/widgets/code_preview.dart": {
       "role": "Schermata di visualizzazione del codice da committare",
       "features": [
@@ -312,14 +387,13 @@
         "ErrorBanner"
       ]
     },
-    "lib/main.dart": {
-      "role": "Entry point dell'applicazione con inizializzazione binding e ProviderScope",
+    "lib/shared/widgets/repo_file_editor.dart": {
+      "role": "Contiene il widget RepoFileEditor per modificare file di repository con funzionalità di ricerca, annullamento e salvataggio.",
       "features": [
-        "bootstrap",
-        "state_root"
+        "widgets"
       ],
       "exports": [
-        "main"
+        "RepoFileEditor"
       ]
     },
     "pubspec.yaml": {
@@ -337,6 +411,20 @@
       "role": "Modello di contratto json di repo_map",
       "features": [],
       "exports": []
+    },
+    "scripts/enrich_repo_map.py": {
+      "role": "Questo script compila le descrizioni mancanti dei file in repo_map.json utilizzando l'API di Gemini.",
+      "features": [
+        "scripts"
+      ],
+      "exports": [
+        "is_quota_or_limit_error",
+        "call_with_503_retry",
+        "summarize_file",
+        "count_pending",
+        "save_map",
+        "main"
+      ]
     },
     "scripts/generate_repo_map.py": {
       "role": "Script Python idempotente per generare e aggiornare repo_map.json in modo incrementale estraendo export e tag",
