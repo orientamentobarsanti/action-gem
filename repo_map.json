@@ -186,8 +186,7 @@
         "AiChangeAction",
         "AiProposedFileChange",
         "AiFixGenerationResult",
-        "JsonPayloadExtractor",
-        "CodeIntegrityValidator"
+        "JsonPayloadExtractor"
       ]
     },
     "lib/features/commit_review/models/pending_change.dart": {
